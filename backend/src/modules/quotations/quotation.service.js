@@ -5,6 +5,7 @@ const Product = require("../../models/Product");
 const AuditLog = require("../../models/AuditLog");
 const PricingService = require("../../services/pricing.service");
 const RiskScoreService = require("../../services/riskScore.service");
+const ApprovalRoutingService = require("../../services/approvalRouting.service");
 const ApiError = require("../../utils/ApiError");
 
 // Data-scope layer (RBAC.md §4) — same query, different filter per role.
@@ -15,9 +16,14 @@ function quotationScope(user) {
 }
 
 class QuotationService {
-  constructor(pricingService = new PricingService(), riskScoreService = new RiskScoreService()) {
+  constructor(
+    pricingService = new PricingService(),
+    riskScoreService = new RiskScoreService(),
+    approvalRoutingService = new ApprovalRoutingService()
+  ) {
     this.pricingService = pricingService;
     this.riskScoreService = riskScoreService;
+    this.approvalRoutingService = approvalRoutingService;
   }
 
   // Quotation.create + AuditLog.write commit/rollback together — a crash
@@ -73,12 +79,9 @@ class QuotationService {
   // Computes the blended risk score, then persists it with an atomic
   // conditional update (Quotation.updateAfterSubmit) so two concurrent
   // submits of the same quotation can't both succeed — the loser gets a 409
-  // instead of silently double-writing/double-logging. The write + its audit
-  // log commit together in one transaction.
-  //
-  // Does NOT create the ApprovalRequest chain — that hand-off is the next
-  // module (approvalRouting.service.js), which will call this and act on
-  // `levels`. This module's job ends at "here's the score and the status."
+  // instead of silently double-writing/double-logging. If approval is
+  // needed, the first ApprovalRequest is created in the same transaction
+  // (approvalRouting.service.js) — everything commits or rolls back together.
   async submit(id, actor) {
     const quotation = await this.getOne(id, actor);
     if (quotation.status !== Quotation.Status.draft) {
@@ -108,6 +111,10 @@ class QuotationService {
         },
         tx
       );
+
+      if (levels.length) {
+        await this.approvalRoutingService.createApprovalChain({ id, riskLevel }, actor.id, tx);
+      }
 
       // updateMany doesn't return the row — merge in-memory instead of an
       // extra round-trip; we already know exactly what fields changed.

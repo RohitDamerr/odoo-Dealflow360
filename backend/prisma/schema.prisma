@@ -59,6 +59,18 @@ enum LineType {
   subscription
 }
 
+enum ApprovalLevel {
+  manager
+  finance
+}
+
+enum ApprovalStatus {
+  pending
+  approved
+  rejected
+  returned
+}
+
 model Customer {
   id        String       @id @default(cuid())
   name      String
@@ -91,7 +103,8 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  quotationsAsRep Quotation[]
+  quotationsAsRep  Quotation[]
+  approvalActions  ApprovalRequest[]
 
   @@index([customerId])
   @@map("users")
@@ -199,7 +212,8 @@ model Quotation {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  lines QuotationLine[]
+  lines            QuotationLine[]
+  approvalRequests ApprovalRequest[]
 
   // Kanban/list-by-stage, newest first
   @@index([status, createdAt(sort: Desc)])
@@ -232,6 +246,28 @@ model QuotationLine {
 
   @@index([quotationId])
   @@map("quotation_lines")
+}
+
+// One row per approval STEP, not per quotation — a "high" risk quotation gets
+// a manager-level row first; the finance-level row is only created once the
+// manager row is approved (approvalRouting.service.js), not both upfront.
+model ApprovalRequest {
+  id          String         @id @default(cuid())
+  quotationId String
+  quotation   Quotation      @relation(fields: [quotationId], references: [id])
+  level       ApprovalLevel
+  status      ApprovalStatus @default(pending)
+  actorId     String?
+  actor       User?          @relation(fields: [actorId], references: [id])
+  reason      String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  // Approvals list default filter ("Pending Only") + level-scoped views
+  @@index([status, level, createdAt(sort: Desc)])
+  // approval chain for one quotation
+  @@index([quotationId])
+  @@map("approval_requests")
 }
 
 // Every approval/rejection/edit must be traceable — actorId nullable since

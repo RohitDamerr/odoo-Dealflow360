@@ -69,8 +69,18 @@ Singleton config (blended-score-to-approval-level cutoff), in-process cached.
 - `ApprovalChainRule.get()` — cached config return karta hai; pehli baar ho toh DB se fetch/create karta hai (default threshold=5), cache mein rakh leta hai
 - `ApprovalChainRule.save({financeEscalationThreshold})` — naya threshold DB mein upsert karta hai aur cache invalidate/update karta hai
 
+### `models/ApprovalRequest.js`
+Ek row per approval **step** (poori quotation ke liye ek nahi) — "high" risk quotation ke liye pehle manager-level row banti hai, finance-level row sirf tab jab manager wali approve ho jaaye.
+- `ApprovalRequest.create({quotationId, level})` — naya approval step banata hai (status hamesha `pending` se start)
+- `ApprovalRequest.findById(id)` — full detail (quotation ke denormalized fields ke saath — riskLevel, blendedRiskScore, waghera)
+- `ApprovalRequest._where({status, level})` — internal helper, list/count dono ke liye filter banata hai
+- `ApprovalRequest.list({skip, take, status, level})` — paginated approvals list (Approvals List screen ke liye)
+- `ApprovalRequest.count({status, level})` — total count, list ke saath
+- `ApprovalRequest.updateStatus(id, {status, actorId, reason})` — **atomic conditional update** (`updateMany({where:{id, status:'pending'}})`) — do concurrent approve/reject clicks mein sirf ek hi succeed hota hai, race-proof (verified: 10 concurrent requests → sirf 1 succeed)
+- `ApprovalRequest.LEVELS` / `ApprovalRequest.Level`, `ApprovalRequest.STATUSES` / `ApprovalRequest.Status` — Prisma enums se derive
+
 ### `models/AuditLog.js`
-- `AuditLog.write({entityType, entityId, action, actorId, reason})` — ek audit-trail row insert karta hai (kaun, kya entity, kya action, kyun) — abhi write-only hai, koi read/list endpoint nahi
+- `AuditLog.write({entityType, entityId, action, actorId, reason}, client?)` — ek audit-trail row insert karta hai (kaun, kya entity, kya action, kyun) — abhi write-only hai, koi read/list endpoint nahi. `client` optional param — transaction ke andar se call ho toh `tx` pass hota hai, taaki write baaki transaction ke saath atomically commit/rollback ho
 
 ### `models/Customer.js`
 - `CustomerEntity` (constructor) — ek raw Prisma customer row ko object mein wrap karta hai
@@ -105,14 +115,17 @@ Singleton config (tier + category discount ceilings), in-process cached.
 - `Product.RECURRING_CYCLES` / `Product.RecurringCycle` — Prisma ke `RecurringCycle` enum se derive
 
 ### `models/Quotation.js`
-- `Quotation.create({customerId, repId, customerName, customerTier, lines})` — naya quotation banata hai, lines nested create ho jaati hain
+- `Quotation.create({customerId, repId, customerName, customerTier, lines}, client?)` — naya quotation banata hai, lines nested create ho jaati hain
 - `Quotation.findById(id)` — full detail (lines + har line ka product info ke saath)
 - `Quotation._where({scope, status})` — internal helper: RBAC scope filter + status filter combine karta hai
 - `Quotation.list({skip, take, scope, status})` — paginated, list-shaped (denormalized customerName/Tier use karke, join ki zaroorat nahi)
 - `Quotation.count({scope, status})` — total count, same filters ke saath
-- `Quotation.replaceLines(id, lines)` — quotation ki saari lines replace karta hai (delete-all + create-new, ek hi nested write) — sirf draft status mein valid, ye check service layer mein hai
-- `Quotation.updateAfterSubmit(id, {blendedRiskScore, riskLevel, lineRiskSnapshot, status})` — submit ke baad computed risk score + naya status save karta hai
+- `Quotation.replaceLines(id, lines, client?)` — quotation ki saari lines replace karta hai (delete-all + create-new, ek hi nested write) — sirf draft status mein valid, ye check service layer mein hai
+- `Quotation.updateAfterSubmit(id, {blendedRiskScore, riskLevel, lineRiskSnapshot, status}, client?)` — **atomic conditional update** (`updateMany({where:{id, status:'draft'}})`) — do concurrent submit clicks mein sirf ek succeed hota hai (verified: 10 concurrent requests → sirf 1 succeed), count return karta hai (record nahi, kyunki updateMany record nahi deta)
+- `Quotation.updateStatus(id, status, client?)` — generic status transition (approve/reject/return-for-revision ke baad quotation ka fate set karne ke liye, `approvalRouting.service.js` use karta hai)
 - `Quotation.STATUSES` / `Quotation.Status`, `Quotation.RISK_LEVELS`, `Quotation.LINE_TYPES` — Prisma enums se derive
+
+Har mutating method ab optional `client` param leta hai (default shared `prisma`) — jab `prisma.$transaction(async (tx) => ...)` ke andar se call ho, caller `tx` pass karta hai taaki write baaki transaction ke saath atomically commit/rollback ho.
 
 ### `models/User.js`
 - `UserEntity.comparePassword(plainPassword)` — instance method, given password ko stored hash se compare karta hai (portal users ke liye jinke paas hash hi nahi, hamesha `false`)
@@ -124,6 +137,28 @@ Singleton config (tier + category discount ceilings), in-process cached.
 - `User.list({skip, take})` — paginated user list (passwordHash column select hi nahi hota)
 - `User.count()` — total user count
 - `User.ROLES` / `User.Role` — Prisma ke `Role` enum se derive
+
+---
+
+## modules/approvals/
+
+Manager/Finance approval chain — `quotation.service.js`'s `submit()` jo `levels`
+decide karta hai, usi pe hook karta hai.
+
+### `modules/approvals/approvals.controller.js`
+- `ApprovalsController.list` — paginated approvals list, `status`/`level` se filter kar sakte ho
+- `ApprovalsController.getOne` — ek approval request ka full detail (404 agar na mile)
+- `ApprovalsController.approve` — `approvalRouting.service.js`'s `approve()` call karta hai
+- `ApprovalsController.reject` — `reject()` call karta hai
+- `ApprovalsController.returnForRevision` — `returnForRevision()` call karta hai
+
+### `modules/approvals/approvals.routes.js`
+- Sab action routes (`approve`/`reject`/`return`) ek hi combined permission key (`approvals:act`) ke peeche hain — admin/sales_manager/finance_ops teeno route tak pahunch sakte hain; **kaunsa specific level** wo act kar sakte hain, ye check service ke andar hota hai (RBAC.md ka fine-grained layer), kyunki ek hi URL dono levels serve karta hai
+
+### `modules/approvals/approvals.validation.js`
+- `approveActionSchema` — approve ke liye reason optional
+- `rejectOrReturnActionSchema` — reject/return ke liye reason **required** (kyun reject/return kiya, batana zaroori hai)
+- `listApprovalsQuerySchema` — list filters (page, limit, status, level) whitelist karta hai
 
 ---
 
@@ -217,11 +252,11 @@ Poore project ka sabse critical module — quotation banana, blended risk score 
 
 ### `modules/quotations/quotation.service.js`
 - `quotationScope(user)` — RBAC data-scope helper: `sales_rep` ko sirf apni quotations dikhata hai (`{repId: user.id}`), baaki roles ko sab
-- `QuotationService.create({customerId, repId, lines})` — customer dhoondhta hai, lines ki pricing resolve karta hai (`PricingService` se), quotation banata hai, audit log likhta hai
+- `QuotationService.create({customerId, repId, lines})` — customer dhoondhta hai, lines ki pricing resolve karta hai (`PricingService` se), quotation + audit-log write ek `prisma.$transaction` mein atomic karta hai
 - `QuotationService.getOne(id, user)` — quotation dhoondhta hai, `sales_rep` ho aur uski apni na ho toh 403
 - `QuotationService.list(user, {page, limit, status})` — role-scoped, status-filtered, paginated list
-- `QuotationService.replaceLines(id, lines, actor)` — sirf `draft` status mein lines replace karne deta hai, pricing dobara resolve karta hai, audit log likhta hai
-- `QuotationService.submit(id, actor)` — blended risk score compute karta hai (`RiskScoreService` se), status decide karta hai (approved/pending_approval), save karta hai, audit log likhta hai — **ApprovalRequest chain khud nahi banata**, wo agla module karega
+- `QuotationService.replaceLines(id, lines, actor)` — sirf `draft` status mein lines replace karne deta hai, pricing dobara resolve karta hai, update+audit-log ek transaction mein
+- `QuotationService.submit(id, actor)` — blended risk score compute karta hai (`RiskScoreService` se), atomic conditional update se status save karta hai (double-submit race-proof), audit log likhta hai, **aur agar approval chahiye toh `ApprovalRoutingService.createApprovalChain()` ko isi transaction ke andar call karta hai** — quotation-update + audit-log + pehla ApprovalRequest, sab ek saath commit/rollback hote hain
 - `QuotationService.checkDiscount({productId, customerId, discountPercent})` — live per-line check, koi DB write nahi — builder mein typing ke waqt turant badge dikhane ke liye
 
 ### `modules/quotations/quotations.controller.js`
@@ -242,11 +277,11 @@ Poore project ka sabse critical module — quotation banana, blended risk score 
 ## modules/rbac-check/
 
 ### `modules/rbac-check/rbac-check.routes.js`
-Diagnostic-only module (real business module nahi) — jab tak `approvals`/`portal`
-modules nahi bante, unke permission keys ko real HTTP request se test karne ke
-liye. `GET /manager`, `GET /finance`, `GET /portal` — teeno sirf apna matching
-role/permission check karte hain aur `req.user` (aur portal wale mein
-`req.customerScope`) wapas bhej dete hain.
+Diagnostic-only module (real business module nahi). `approvals` module ab real
+ban chuka hai, isliye `/manager` aur `/finance` routes hata diye gaye — sirf
+`GET /portal` bacha hai, jab tak `portal` module nahi bana. Portal role/permission
+check karta hai aur `req.user` + `req.customerScope` wapas bhej deta hai. Ye
+file poori tarah delete ho jayegi jab `portal` module ban jaayega.
 
 ---
 
@@ -270,9 +305,19 @@ Admin: internal user management (kisi bhi role ka user banana + list karna).
 
 Cross-cutting business logic engines — models se upar, controllers se neeche.
 
+### `services/approvalRouting.service.js`
+Approval chain ko ek level se agle level tak advance karta hai.
+- `levelSequenceFor(riskLevel)` — riskLevel ("medium"/"high") ko ordered levels array mein map karta hai (`["manager"]` ya `["manager","finance"]`) — RISK_SCORE.md §6 ka decision, dobara compute nahi karta
+- `ApprovalRoutingService.createApprovalChain({id, riskLevel}, actorId, client?)` — sirf **pehle** level ka `ApprovalRequest` banata hai (`quotation.service.js`'s `submit()` isi ko uski transaction ke andar call karta hai)
+- `ApprovalRoutingService._assertActorCanAct(actor, request)` — fine-grained check: `sales_manager` sirf manager-level request pe, `finance_ops` sirf finance-level pe act kar sakta hai; `admin` dono pe
+- `ApprovalRoutingService._loadPendingRequest(requestId, actor)` — internal helper: request dhoondhta hai, status='pending' check karta hai, actor ka level-match verify karta hai
+- `ApprovalRoutingService.approve(requestId, actor)` — atomic conditional update se approve karta hai (race-proof, verified: 10 concurrent requests → sirf 1 succeed); agla level hai toh naya `ApprovalRequest` banata hai (escalate), nahi toh quotation ko `approved` set karta hai — sab ek transaction mein
+- `ApprovalRoutingService.reject(requestId, actor, reason)` — request `rejected`, quotation `rejected` — ek transaction mein
+- `ApprovalRoutingService.returnForRevision(requestId, actor, reason)` — request `returned`, quotation wapas `draft` (rep revise+resubmit kar sake) — ek transaction mein
+
 ### `services/pricing.service.js`
 - `PricingService.resolveUnitPrice(basePrice, priceListRow)` — pricelist row ke `adjustmentType` ke hisaab se final price nikaalta hai (none/percent_off/fixed_price)
-- `PricingService.priceLines(lines, tier)` — quotation ki saari lines ke liye ek hi batch query mein products+pricelists fetch karke har line ka `unitPrice` resolve karta hai
+- `PricingService.priceLines(lines, tier)` — quotation ki saari lines ke liye ek hi batch query mein products+pricelists fetch karke `Map` lookup se (linear `.find()` scan nahi) har line ka `unitPrice` resolve karta hai
 
 ### `services/riskScore.service.js`
 Blended discount risk score — poore project ka sabse important business rule.

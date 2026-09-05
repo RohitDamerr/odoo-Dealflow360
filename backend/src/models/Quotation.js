@@ -83,6 +83,16 @@ class Quotation {
     });
     return result.count;
   }
+
+  // Generic status transition — used by approvalRouting.service.js when an
+  // approval/rejection/return-for-revision resolves the quotation's fate.
+  // Unconditional (no atomic guard) because it's only ever called from
+  // inside ApprovalRequest.updateStatus's own atomic-guarded transaction —
+  // the race is already resolved by the time this runs.
+  static async updateStatus(id, status, client = prisma) {
+    const record = await client.quotation.update({ where: { id }, data: { status } });
+    return new QuotationEntity(record);
+  }
 }
 
 module.exports = Quotation;
