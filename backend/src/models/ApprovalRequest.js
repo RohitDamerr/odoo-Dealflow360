@@ -56,6 +56,16 @@ class ApprovalRequest {
     return prisma.approvalRequest.count({ where: this._where({ status, level }) });
   }
 
+  // quotation.service.js's replaceLines() manager-review-edit guard — "is
+  // there a pending request at this level for THIS quotation". The schema
+  // has no per-manager assignment concept (just one shared pending queue per
+  // level), so this is as close as "assigned to them" gets: any
+  // sales_manager acting on their queue can edit lines on a quotation that
+  // has one of these.
+  static findPending(quotationId, level) {
+    return prisma.approvalRequest.findFirst({ where: { quotationId, level, status: ApprovalStatus.pending } });
+  }
+
   // Conditional on status still being "pending" at write time — same atomic
   // double-action guard as Quotation.updateAfterSubmit (see quotation.service.js's
   // submit() comment for the reasoning). Returns matched-row count: 1 = this

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { QuotationsApi } from "../../api/quotations.api";
 import { useAsync } from "../../hooks/useAsync";
-import { Loading, ErrorAlert, SuccessAlert, EmptyState, StatusPill, Modal, ModalRow } from "../../components/Ui";
+import { Loading, ErrorAlert, SuccessAlert, EmptyState, StatusPill, Modal, ModalRow, SearchField } from "../../components/Ui";
 import { useAuth } from "../../context/AuthContext";
 import { ROLES } from "../../constants/roles";
 
@@ -48,11 +48,19 @@ export default function QuotationsList() {
 
   const canCreate = user.role === ROLES.admin || user.role === ROLES.sales_rep;
 
+  // Matches on customer name, customer ID, OR the quotation's own ID — a rep
+  // who only has a quotation number (e.g. from a customer call) doesn't have
+  // to know the customer's name to find it.
   const filtered = useMemo(() => {
     const rows = data?.data || [];
     if (!search.trim()) return rows;
     const q = search.toLowerCase();
-    return rows.filter((r) => r.customerName?.toLowerCase().includes(q));
+    return rows.filter(
+      (r) =>
+        r.customerName?.toLowerCase().includes(q) ||
+        r.id?.toLowerCase().includes(q) ||
+        r.customerId?.toLowerCase().includes(q)
+    );
   }, [data, search]);
 
   const byStatus = useMemo(() => {
@@ -78,10 +86,7 @@ export default function QuotationsList() {
       </div>
 
       <div className="kanban-toolbar">
-        <div className="search-field">
-          <span className="material-symbols-outlined">search</span>
-          <input placeholder="Search by customer…" value={search} onChange={(e) => setSearch(e.target.value)} />
-        </div>
+        <SearchField placeholder="Search by customer name, customer ID, or quotation ID…" value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
 
       <SuccessAlert message={flashMessage} />
@@ -109,6 +114,7 @@ export default function QuotationsList() {
                       <div>
                         <div className="customer-name">{q.customerName}</div>
                         <div className="tier">{q.customerTier} tier</div>
+                        <div className="tier" style={{ opacity: 0.7 }}>Quotation #{q.id.slice(-8)}</div>
                       </div>
                     </div>
                     {q.riskLevel && q.riskLevel !== "none" && (
@@ -137,13 +143,15 @@ export default function QuotationsList() {
         <table>
           <thead>
             <tr>
-              <th>Customer</th><th>Tier</th><th>Status</th><th>Risk</th><th>Created</th>
+              <th>Quotation ID</th><th>Customer</th><th>Customer ID</th><th>Tier</th><th>Status</th><th>Risk</th><th>Created</th>
             </tr>
           </thead>
           <tbody>
             {filtered.map((q) => (
-              <tr key={q.id}>
-                <td><Link to={`/quotations/${q.id}`}>{q.customerName}</Link></td>
+              <tr key={q.id} onClick={() => navigate(`/quotations/${q.id}`)} style={{ cursor: "pointer" }}>
+                <td className="code-num" style={{ fontSize: "0.78rem" }}>{q.id}</td>
+                <td>{q.customerName}</td>
+                <td className="code-num muted" style={{ fontSize: "0.78rem" }}>{q.customerId}</td>
                 <td>{q.customerTier}</td>
                 <td><StatusPill status={q.status} /></td>
                 <td>{q.riskLevel ? `${q.blendedRiskScore ?? 0} (${q.riskLevel})` : "—"}</td>
@@ -156,6 +164,8 @@ export default function QuotationsList() {
 
       {peeking && (
         <Modal title={peeking.customerName} icon="request_quote" onClose={() => setPeeking(null)}>
+          <ModalRow label="Quotation ID" value={peeking.id} />
+          <ModalRow label="Customer ID" value={peeking.customerId} />
           <ModalRow label="Tier" value={peeking.customerTier} />
           <ModalRow label="Status" value={<StatusPill status={peeking.status} />} />
           <ModalRow

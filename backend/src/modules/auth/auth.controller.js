@@ -3,6 +3,8 @@ const AuthService = require("./auth.service");
 const PortalAuthService = require("./portal-auth.service");
 const RefreshToken = require("../../models/RefreshToken");
 const User = require("../../models/User");
+const CustomRole = require("../../models/CustomRole");
+const permissions = require("../../config/permissions");
 
 // Owns HTTP concerns only (req/res) — delegates all business rules to AuthService.
 // Pure JWT auth: no cookies anywhere. The client is responsible for storing
@@ -66,9 +68,19 @@ class AuthController {
   // without waiting for the token to expire. Never includes passwordHash
   // (UserEntity.toJSON() strips it automatically, same as every other
   // endpoint that returns a user).
+  // `effectivePermissions` — every permission key this session's user
+  // actually has. For a custom_role user, resolved from their CustomRole's
+  // granted set (models/CustomRole.js); for the 5 real roles, derived from
+  // the same static map role.middleware.js's PermissionGuard already checks
+  // (config/permissions.js's keysForRole) — never a second, independently-
+  // maintained list. Frontend nav/route/button gating reads this instead of
+  // guessing from a hardcoded per-role array, so a custom role's access
+  // shows up correctly with zero frontend code changes per role.
   me = asyncHandler(async (req, res) => {
     const user = await User.findById(req.user.id);
-    res.json({ success: true, message: "Current session's user profile.", data: { user } });
+    const effectivePermissions =
+      user.role === User.Role.custom_role ? await CustomRole.permissionsFor(user.customRoleId) : permissions.keysForRole(user.role);
+    res.json({ success: true, message: "Current session's user profile.", data: { user, effectivePermissions } });
   });
 
   // Always the same response whether or not the email is registered — the
@@ -88,6 +100,22 @@ class AuthController {
     // recomputes fresh on every access (see validate.middleware.js's comment).
     const { accessToken, refreshToken, user } = await this.portalAuthService.verifyLink(req.validatedQuery.token);
     res.json({ success: true, message: "Magic link verified — you're logged in.", data: { accessToken, refreshToken, user } });
+  });
+
+  // Same non-enumerating shape as requestPortalLink — one generic message
+  // regardless of whether the email is registered or has a password at all.
+  forgotPassword = asyncHandler(async (req, res) => {
+    const link = await this.authService.forgotPassword(req.body.email);
+    res.json({
+      success: true,
+      message: "If an account with a password exists for this email, a reset link has been generated.",
+      data: { link: link || undefined },
+    });
+  });
+
+  resetPassword = asyncHandler(async (req, res) => {
+    await this.authService.resetPassword(req.body.token, req.body.newPassword);
+    res.json({ success: true, message: "Password reset — you can now log in with your new password." });
   });
 }
 

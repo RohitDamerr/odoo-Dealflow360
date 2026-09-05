@@ -1,13 +1,14 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ProductsApi } from "../../api/products.api";
 import { useAsync } from "../../hooks/useAsync";
-import { Loading, ErrorAlert, SuccessAlert, EmptyState, ViewToggle, ExportButtons, RecordCard } from "../../components/Ui";
+import { Loading, ErrorAlert, SuccessAlert, EmptyState, ViewToggle, ExportButtons, RecordCard, SearchField } from "../../components/Ui";
 import { useAuth } from "../../context/AuthContext";
 import { ROLES } from "../../constants/roles";
 
 const emptyForm = { name: "", category: "", price: "", unit: "", taxPercent: "0", description: "" };
 
 const EXPORT_COLUMNS = [
+  { header: "Product ID", key: "id" },
   { header: "Name", key: "name" },
   { header: "Category", key: "category" },
   { header: "Price", key: (p) => p.price.toFixed(2) },
@@ -24,6 +25,21 @@ export default function ProductsList() {
   const [submitting, setSubmitting] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [view, setView] = useState("table");
+  const [search, setSearch] = useState("");
+
+  const filtered = useMemo(() => {
+    const rows = data?.data || [];
+    if (!search.trim()) return rows;
+    const q = search.toLowerCase();
+    return rows.filter((p) => p.name?.toLowerCase().includes(q) || p.id?.toLowerCase().includes(q));
+  }, [data, search]);
+
+  // Distinct categories already in use, from the already-fetched product
+  // list — no separate "categories" endpoint exists (category is just a
+  // free-text field on Product, not its own entity), so there's nothing to
+  // "create" beyond typing a new value here and saving the product; the
+  // datalist below suggests existing ones but never blocks a new one.
+  const existingCategories = useMemo(() => [...new Set((data?.data || []).map((p) => p.category))].sort(), [data]);
 
   async function handleCreate(e) {
     e.preventDefault();
@@ -67,7 +83,19 @@ export default function ProductsList() {
         <form className="card stack pop-card" onSubmit={handleCreate} style={{ maxWidth: 420 }}>
           <ErrorAlert message={formError} />
           <div className="field"><label>Name</label><input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
-          <div className="field"><label>Category</label><input required value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} /></div>
+          <div className="field">
+            <label>Category</label>
+            <input
+              required
+              list="product-categories"
+              placeholder="Pick an existing one or type a new one"
+              value={form.category}
+              onChange={(e) => setForm({ ...form, category: e.target.value })}
+            />
+            <datalist id="product-categories">
+              {existingCategories.map((c) => <option key={c} value={c} />)}
+            </datalist>
+          </div>
           <div className="grid-2">
             <div className="field"><label>Price</label><input type="number" min="0" step="0.01" required value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} /></div>
             <div className="field"><label>Unit</label><input required value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} /></div>
@@ -78,18 +106,21 @@ export default function ProductsList() {
         </form>
       )}
 
+      <SearchField placeholder="Search by name or product ID…" value={search} onChange={(e) => setSearch(e.target.value)} />
+
       <SuccessAlert message={formSuccess} />
       {loading && <Loading />}
       <ErrorAlert message={error} />
 
-      {data && data.data.length === 0 && <EmptyState label="No products yet." />}
+      {data && filtered.length === 0 && <EmptyState label="No matching products." />}
 
-      {data && data.data.length > 0 && view === "table" && (
+      {data && filtered.length > 0 && view === "table" && (
         <table>
-          <thead><tr><th>Name</th><th>Category</th><th>Price</th><th>Unit</th><th>Tax %</th></tr></thead>
+          <thead><tr><th>Product ID</th><th>Name</th><th>Category</th><th>Price</th><th>Unit</th><th>Tax %</th></tr></thead>
           <tbody>
-            {data.data.map((p) => (
+            {filtered.map((p) => (
               <tr key={p.id}>
+                <td className="code-num muted" style={{ fontSize: "0.78rem" }}>{p.id}</td>
                 <td>{p.name}</td><td>{p.category}</td><td>${p.price.toFixed(2)}</td><td>{p.unit}</td><td>{p.taxPercent}%</td>
               </tr>
             ))}
@@ -97,13 +128,14 @@ export default function ProductsList() {
         </table>
       )}
 
-      {data && data.data.length > 0 && view === "card" && (
+      {data && filtered.length > 0 && view === "card" && (
         <div className="record-grid">
-          {data.data.map((p) => (
+          {filtered.map((p) => (
             <RecordCard
               key={p.id}
               title={p.name}
               fields={[
+                { label: "Product ID", value: p.id },
                 { label: "Category", value: p.category },
                 { label: "Price", value: `$${p.price.toFixed(2)}` },
                 { label: "Unit", value: p.unit },

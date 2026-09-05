@@ -48,7 +48,11 @@ async function main() {
 
   // --- Users: all 5 roles ---
   const [, rep, manager, finance] = await Promise.all([
-    prisma.user.upsert({ where: { email: "admin@dealflow360.com" }, update: {}, create: { name: "Admin", email: "admin@dealflow360.com", passwordHash, role: "admin" } }),
+    // "Admin User", not bare "Admin" — the profile menu shows Username AND
+    // Role as separate rows (ProfileMenu.jsx); naming the account exactly
+    // "Admin" made those two rows read as a literal duplicate ("Admin" /
+    // "Admin"), which is just this seed row's name choice, not a UI bug.
+    prisma.user.upsert({ where: { email: "admin@dealflow360.com" }, update: {}, create: { name: "Admin User", email: "admin@dealflow360.com", passwordHash, role: "admin" } }),
     prisma.user.upsert({ where: { email: "rep@dealflow360.com" }, update: {}, create: { name: "Sales Rep", email: "rep@dealflow360.com", passwordHash, role: "sales_rep" } }),
     prisma.user.upsert({ where: { email: "manager@dealflow360.com" }, update: {}, create: { name: "Sales Manager", email: "manager@dealflow360.com", passwordHash, role: "sales_manager" } }),
     prisma.user.upsert({ where: { email: "finance@dealflow360.com" }, update: {}, create: { name: "Finance Ops", email: "finance@dealflow360.com", passwordHash, role: "finance_ops" } }),
@@ -60,9 +64,10 @@ async function main() {
     create: {
       id: "singleton",
       tierCeilings: [
-        { tier: "bronze", maxDiscount: 5 },
-        { tier: "silver", maxDiscount: 10 },
-        { tier: "gold", maxDiscount: 15 },
+        { tier: "bronze", maxDiscount: 10 },
+        { tier: "silver", maxDiscount: 20 },
+        { tier: "gold", maxDiscount: 30 },
+        { tier: "platinum", maxDiscount: 40 },
       ],
       categoryCeilings: [
         { category: "hardware", maxDiscount: 15 },

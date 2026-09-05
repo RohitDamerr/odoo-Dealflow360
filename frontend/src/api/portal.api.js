@@ -1,6 +1,10 @@
 import api from "./client";
 
 export const PortalApi = {
+  async catalog() {
+    const { data } = await api.get("/portal/products");
+    return data.data;
+  },
   async listQuotations(params = {}) {
     const { data } = await api.get("/portal/quotations", { params });
     return data;

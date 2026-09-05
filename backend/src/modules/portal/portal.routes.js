@@ -11,6 +11,7 @@ const controller = new PortalController();
 
 // customer_portal only — every route here forces req.customerScope via
 // CustomerScopeGuard, applied after PermissionGuard on every route.
+router.get("/products", AuthGuard.verify, PermissionGuard.can("portal:own"), CustomerScopeGuard.apply, controller.catalog);
 router.get("/quotations", AuthGuard.verify, PermissionGuard.can("portal:own"), CustomerScopeGuard.apply, RequestValidator.query(listMyQuotationsQuerySchema), controller.listMyQuotations);
 router.get("/quotations/:id", AuthGuard.verify, PermissionGuard.can("portal:own"), CustomerScopeGuard.apply, controller.getMyQuotation);
 router.get("/quotations/:id/messages", AuthGuard.verify, PermissionGuard.can("portal:own"), CustomerScopeGuard.apply, controller.messages);

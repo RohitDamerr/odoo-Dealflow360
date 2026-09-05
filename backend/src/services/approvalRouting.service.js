@@ -77,22 +77,62 @@ class ApprovalRoutingService {
         return { finalized: false, nextRequest };
       }
 
-      await Quotation.updateStatus(request.quotationId, Quotation.Status.approved, tx);
+      // Freezes the just-approved lines as the rollback target for a LATER
+      // renegotiation resubmit's rejection (see reject() below) — same
+      // purpose as quotation.service.js submit()'s risk-score-0 auto-approve
+      // path, just for the human-approval path instead.
+      const fullQuotation = await Quotation.findById(request.quotationId);
+      await Quotation.markApproved(request.quotationId, Quotation.toLineInput(fullQuotation.lines), tx);
       await AuditLog.write({ entityType: "Quotation", entityId: request.quotationId, action: "fully_approved", actorId: actor.id }, tx);
       return { finalized: true, nextRequest: null };
     });
   }
 
+  // A REAL first-ever rejection (this quotation was never previously
+  // approved) kills the deal — status: rejected, nothing to fall back to. A
+  // rejection of a RENEGOTIATION resubmit (quotation.service.js's
+  // replaceLines() reset it to draft from a prior approved state, which left
+  // a lastApprovedSnapshot behind) instead rolls the lines/status back to
+  // that prior approved state — the customer's declined ask doesn't kill an
+  // already-approved deal. `Quotation.rollbackToLastApproved` returns null
+  // when there's no snapshot, which is exactly the signal distinguishing the
+  // two cases.
   async reject(requestId, actor, reason) {
     const request = await this._loadPendingRequest(requestId, actor);
 
     return prisma.$transaction(async (tx) => {
       const matched = await ApprovalRequest.updateStatus(requestId, { status: ApprovalRequest.Status.rejected, actorId: actor.id, reason }, tx);
       if (matched === 0) throw new ApiError(409, "This request was already acted on by someone else");
-      await Quotation.updateStatus(request.quotationId, Quotation.Status.rejected, tx);
+
+      const rolledBack = await Quotation.rollbackToLastApproved(request.quotationId, tx);
+      if (rolledBack) {
+        await AuditLog.write(
+          { entityType: "Quotation", entityId: request.quotationId, action: "reject_renegotiation_rollback", actorId: actor.id, reason },
+          tx
+        );
+      } else {
+        await Quotation.updateStatus(request.quotationId, Quotation.Status.rejected, tx);
+        await AuditLog.write({ entityType: "Quotation", entityId: request.quotationId, action: "fully_rejected", actorId: actor.id, reason }, tx);
+      }
+
       await AuditLog.write({ entityType: "ApprovalRequest", entityId: requestId, action: "reject", actorId: actor.id, reason }, tx);
-      return { finalized: true };
+      return { finalized: true, rolledBack: !!rolledBack };
     });
+  }
+
+  // Admin's actual approval-related capability (config/permissions.js's
+  // "approvals:admin-note" — admin is deliberately absent from "approvals:act").
+  // Writes to the audit trail only — NEVER touches ApprovalRequest.status, on
+  // any request in any status (pending or already resolved) — so there is no
+  // way, structural or otherwise, for admin's involvement to ever satisfy the
+  // manager/finance requirement itself. Visible to the real approver via
+  // GET /audit-log (entityType: "ApprovalRequest").
+  async addAdminNote(requestId, actor, note) {
+    const request = await ApprovalRequest.findById(requestId);
+    if (!request) throw new ApiError(404, "Approval request not found");
+
+    await AuditLog.write({ entityType: "ApprovalRequest", entityId: requestId, action: "admin_note", actorId: actor.id, reason: note });
+    return { noted: true };
   }
 
   // Sends the quotation back to draft so the rep can revise and resubmit

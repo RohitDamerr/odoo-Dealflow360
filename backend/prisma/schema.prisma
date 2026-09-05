@@ -18,12 +18,47 @@ enum Role {
   sales_manager
   finance_ops
   customer_portal
+  // Self-signup's only outcome now — no permissions map to this role in
+  // config/permissions.js, so a pending account can authenticate (GET
+  // /auth/me) but can't touch any protected resource until an authorized
+  // assigner (admin/sales_manager/finance_ops/sales_rep — see
+  // config/permissions.js's ROLE_ASSIGNMENT_MATRIX) moves them to a real role.
+  pending
+  // Marker only — the real, admin-defined permission set lives on the linked
+  // CustomRole row (User.customRoleId below), never on this enum value
+  // itself. Additive: none of the 5 real roles above, or any hardcoded
+  // business logic keyed to their literal names (quotationScope, approval
+  // routing's manager/finance matching, ROLE_ASSIGNMENT_MATRIX, ...), are
+  // touched by this — a custom_role user gets ONLY whatever generic
+  // permission keys its CustomRole grants, nothing role-specific.
+  custom_role
+}
+
+// Admin-defined, permission-checklist-only roles (config/permissions.js's
+// CUSTOM_ROLE_ELIGIBLE_KEYS bounds what's grantable) — see models/CustomRole.js.
+// A JSON array column, not a join table: same pattern DiscountConfig's
+// tierCeilings/categoryCeilings already use in this codebase, and plenty for
+// this scale (a handful of roles, ~15 permission keys) — a join table would
+// be more code for no real benefit here.
+model CustomRole {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  label       String
+  permissions Json
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users User[]
+  roleInvitations RoleInvitation[]
+
+  @@map("custom_roles")
 }
 
 enum CustomerTier {
   bronze
   silver
   gold
+  platinum
 }
 
 enum RecurringCycle {
@@ -116,6 +151,12 @@ model Customer {
 
 model User {
   id           String   @id @default(cuid())
+  // Human-readable, role-coded identifier for DISPLAY only (e.g. "SRP-4F2A9C1B")
+  // — the real primary key above is what every relation/JWT/audit-log entry
+  // actually references, untouched. Regenerated whenever `role` changes (see
+  // models/User.js) so it always reflects the CURRENT role, e.g. a customer
+  // promoted to sales_rep flips from "CUS-..." to "SRP-...".
+  displayId    String?  @unique
   name         String
   email        String   @unique
   role         Role
@@ -124,15 +165,75 @@ model User {
   // portal users authenticate via magic link and are tied to exactly one customer
   customerId   String?
   customer     Customer? @relation(fields: [customerId], references: [id])
+  // Only meaningful when role = custom_role — the admin-defined permission
+  // set this user actually has. Never set alongside any of the 5 real roles.
+  customRoleId String?
+  customRole   CustomRole? @relation(fields: [customRoleId], references: [id])
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
   quotationsAsRep  Quotation[]
   approvalActions  ApprovalRequest[]
   refreshTokens    RefreshToken[]
+  // A pending user's first role now arrives as an invitation they must
+  // accept (RoleInvitation) rather than an instant change — see
+  // users.controller.js's assignRole/updateUser. Two distinct relations to
+  // the same model (recipient vs sender), same two-named-relations pattern
+  // UpsellRule's UpsellSource/UpsellSuggested already use in this schema.
+  roleInvitations      RoleInvitation[] @relation("Invitee")
+  roleInvitationsSent  RoleInvitation[] @relation("Inviter")
+  passwordResetTokens  PasswordResetToken[]
 
   @@index([customerId])
+  @@index([customRoleId])
   @@map("users")
+}
+
+// Single-use, short-lived "forgot password" link — same shape as
+// MagicLinkToken (tokenHash only, never the raw token; single-use;
+// expiring) but keyed by userId instead of customerId, since any
+// password-holding account (internal staff OR a self-signed-up
+// customer_portal user, both have passwords now) can request one, not just
+// customers.
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+enum RoleInvitationStatus {
+  pending
+  accepted
+  declined
+}
+
+// One row per role offered to a pending user — created instead of an instant
+// role change (users.controller.js), only ever actually applied to the User
+// row once the recipient accepts it themselves (roleInvitations module).
+model RoleInvitation {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation("Invitee", fields: [userId], references: [id], onDelete: Cascade)
+  role         Role
+  // Only meaningful when role = custom_role, mirrors User.customRoleId.
+  customRoleId String?
+  customRole   CustomRole? @relation(fields: [customRoleId], references: [id])
+  invitedById  String
+  invitedBy    User     @relation("Inviter", fields: [invitedById], references: [id])
+  status       RoleInvitationStatus @default(pending)
+  createdAt    DateTime @default(now())
+  respondedAt  DateTime?
+
+  // "does this pending user already have an invite" + the bell's own list
+  @@index([userId, status])
+  @@map("role_invitations")
 }
 
 model Product {
@@ -242,6 +343,14 @@ model Quotation {
   // Frozen at submit time (RISK_SCORE.md §10) — later catalog/config changes
   // never retroactively alter a quotation already routed for approval.
   lineRiskSnapshot Json?
+  // Set every time this quotation reaches `approved` (quotation.service.js's
+  // submit() auto-approve, or approvalRouting.service.js's final approve()) —
+  // the rollback target if a LATER renegotiation resubmit gets rejected
+  // (approvalRouting.service.js's reject(): roll back to these terms and
+  // status:approved instead of killing the whole deal — see FUNCTIONS_REFERENCE.md).
+  // Shape matches QuotationLine's create input (productId/qty/unitPrice/
+  // discountPercent/lineType/subscriptionPlanId), not real rows.
+  lastApprovedSnapshot Json?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

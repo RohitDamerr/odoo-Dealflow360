@@ -41,6 +41,13 @@ class ApprovalsController {
     const result = await this.approvalRoutingService.returnForRevision(req.params.id, req.user, req.body.reason);
     res.json({ success: true, data: result });
   });
+
+  // Admin-only (see approvals.routes.js — "approvals:admin-note", NOT
+  // "approvals:act"). Never touches ApprovalRequest.status.
+  adminNote = asyncHandler(async (req, res) => {
+    const result = await this.approvalRoutingService.addAdminNote(req.params.id, req.user, req.body.note);
+    res.json({ success: true, data: result });
+  });
 }
 
 module.exports = ApprovalsController;

@@ -19,7 +19,9 @@ export default function UpsellRulesList() {
   const [view, setView] = useState("table");
 
   const exportColumns = [
+    { header: "Source Product ID", key: "sourceProductId" },
     { header: "Source", key: (r) => productName(r.sourceProductId) },
+    { header: "Suggested Product ID", key: "suggestedProductId" },
     { header: "Suggests", key: "suggestedProduct.name" },
     { header: "Weight", key: "coPurchaseWeight" },
     { header: "Promoted", key: (r) => (r.promoted ? "Yes" : "No") },
@@ -97,11 +99,13 @@ export default function UpsellRulesList() {
 
       {data && data.data.length > 0 && view === "table" && (
         <table>
-          <thead><tr><th>Source</th><th>Suggests</th><th>Weight</th><th>Promoted</th><th></th></tr></thead>
+          <thead><tr><th>Source Product ID</th><th>Source</th><th>Suggested Product ID</th><th>Suggests</th><th>Weight</th><th>Promoted</th><th></th></tr></thead>
           <tbody>
             {data.data.map((rule) => (
               <tr key={rule.id}>
+                <td className="code-num muted" style={{ fontSize: "0.78rem" }}>{rule.sourceProductId}</td>
                 <td>{productName(rule.sourceProductId)}</td>
+                <td className="code-num muted" style={{ fontSize: "0.78rem" }}>{rule.suggestedProductId}</td>
                 <td>{rule.suggestedProduct?.name}</td>
                 <td>{rule.coPurchaseWeight}</td>
                 <td>{rule.promoted ? "Yes" : "No"}</td>
@@ -119,6 +123,8 @@ export default function UpsellRulesList() {
               key={rule.id}
               title={`${productName(rule.sourceProductId)} → ${rule.suggestedProduct?.name}`}
               fields={[
+                { label: "Source Product ID", value: rule.sourceProductId },
+                { label: "Suggested Product ID", value: rule.suggestedProductId },
                 { label: "Weight", value: rule.coPurchaseWeight },
                 { label: "Promoted", value: rule.promoted ? "Yes" : "No" },
                 { label: "", value: <button className="btn secondary small" onClick={() => handleDelete(rule.id)}>Delete</button> },

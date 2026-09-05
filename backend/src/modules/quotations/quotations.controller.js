@@ -17,7 +17,7 @@ class QuotationsController {
   list = asyncHandler(async (req, res) => {
     // req.validatedQuery, not req.query — see products.controller.js's comment.
     const pagination = parsePagination(req.validatedQuery);
-    const [data, totalCount] = await this.quotationService.list(req.user, { ...pagination, status: req.validatedQuery.status });
+    const [data, totalCount] = await this.quotationService.list(req.user, { ...pagination, status: req.validatedQuery.status, customerId: req.validatedQuery.customerId });
     res.json({ success: true, data, meta: buildPageMeta(pagination, totalCount) });
   });
 

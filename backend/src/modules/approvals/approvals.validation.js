@@ -18,4 +18,11 @@ const listApprovalsQuerySchema = Joi.object({
   level: Joi.string().valid(...ApprovalRequest.LEVELS).optional(),
 });
 
-module.exports = { approveActionSchema, rejectOrReturnActionSchema, listApprovalsQuerySchema };
+// POST /approvals/:id/admin-note (admin-only) — `note` required, same reason
+// as reject/return: a note with no content defeats its own purpose (nothing
+// for the real approver to actually read on the audit trail).
+const adminNoteSchema = Joi.object({
+  note: Joi.string().min(1).max(1000).required(),
+});
+
+module.exports = { approveActionSchema, rejectOrReturnActionSchema, listApprovalsQuerySchema, adminNoteSchema };

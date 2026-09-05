@@ -3,7 +3,7 @@ import { DiscountTiersApi } from "../../api/discountTiers.api";
 import { useAsync } from "../../hooks/useAsync";
 import { Loading, ErrorAlert, SuccessAlert } from "../../components/Ui";
 
-const TIERS = ["bronze", "silver", "gold"];
+const TIERS = ["bronze", "silver", "gold", "platinum"];
 
 export default function DiscountTiersConfig() {
   const { data: config, loading, error } = useAsync(() => DiscountTiersApi.get(), []);

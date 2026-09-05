@@ -2,8 +2,15 @@ const jwt = require("jsonwebtoken");
 const User = require("../../models/User");
 const Customer = require("../../models/Customer");
 const RefreshToken = require("../../models/RefreshToken");
+const PasswordResetToken = require("../../models/PasswordResetToken");
 const ApiError = require("../../utils/ApiError");
 const { ACCESS_TOKEN_TTL_JWT } = require("../../config/constants");
+
+// PORTAL_URL is "<frontend origin>/portal" (portal-auth.service.js's magic
+// links live under it) — the reset link isn't a portal route, so this
+// derives the plain frontend origin from it rather than adding a second,
+// near-identical env var for one more link.
+const FRONTEND_ORIGIN = (process.env.PORTAL_URL || "").replace(/\/portal\/?$/, "");
 
 // Pure business logic — knows nothing about req/res/cookies. AuthController
 // owns the HTTP concerns; this class owns the auth rules.
@@ -12,7 +19,15 @@ class AuthService {
   // separate so a caller that genuinely only needs a fresh access token
   // (none currently do) isn't forced to also mint a refresh token.
   issueAccessToken(user) {
-    const payload = { id: user.id, role: user.role, ...(user.customerId ? { customerId: user.customerId } : {}) };
+    const payload = {
+      id: user.id,
+      role: user.role,
+      ...(user.customerId ? { customerId: user.customerId } : {}),
+      // Only meaningful when role === "custom_role" — role.middleware.js's
+      // PermissionGuard looks this up against CustomRole's cached permission
+      // set. Every other role never has this set on their User row at all.
+      ...(user.customRoleId ? { customRoleId: user.customRoleId } : {}),
+    };
     const token = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: ACCESS_TOKEN_TTL_JWT });
     return { accessToken: token, user: { id: user.id, name: user.name, email: user.email, role: user.role } };
   }
@@ -31,28 +46,26 @@ class AuthService {
     return { accessToken, refreshToken, user: safeUser };
   }
 
-  // Open, unauthenticated — `role` is a real client choice, any of the 5
-  // roles (admin included; validated in auth.validation.js). No gate here by
-  // design decision — anyone who can reach this endpoint can create an
-  // account of any of those roles for themselves. customer_portal signs up
-  // exactly the same way as every other role (name/email/password/role) —
-  // the only thing special about it is that it also needs a Customer record
-  // to attach to, which this resolves automatically: reuse one that already
-  // matches this email (e.g. an admin added them as a customer earlier), or
-  // create one fresh from the same name/email if none exists yet. Either
-  // way, the client never supplies a customerId directly.
-  async signup({ name, email, password, role }) {
+  // Open, unauthenticated — `role` is NOT a client choice anymore (see
+  // auth.validation.js's signupSchema). Every self-signup lands as
+  // User.Role.customer_portal immediately (own Customer record reuse-or-
+  // created by email, same resolution roleSideEffects.js uses elsewhere) —
+  // they can browse/negotiate their own quotations right away, no waiting
+  // screen. To become staff (sales_rep/sales_manager/finance_ops/admin/
+  // custom_role), an admin or sales_manager must invite them via
+  // users.controller.js's updateUser (which now intercepts ANY target whose
+  // current role is customer_portal, not just legacy `pending` rows — see
+  // that file) — the invitee accepts via their own notification bell
+  // (roleInvitations module), same flow a `pending` account used to go
+  // through. `pending` itself stays a valid enum value (existing rows keep
+  // working, still reachable/reassignable) but nothing mints new ones anymore.
+  async signup({ name, email, password }) {
     const existing = await User.findByEmail(email);
     if (existing) throw new ApiError(409, "Email already registered", undefined, "EMAIL_TAKEN");
 
-    let customerId;
-    if (role === User.Role.customer_portal) {
-      const customer = (await Customer.findByEmail(email)) || (await Customer.create({ name, email }));
-      customerId = customer.id;
-    }
-
     const passwordHash = await User.hashPassword(password);
-    const user = await User.create({ name, email, passwordHash, role, customerId });
+    const customer = (await Customer.findByEmail(email)) || (await Customer.create({ name, email }));
+    const user = await User.create({ name, email, passwordHash, role: User.Role.customer_portal, customerId: customer.id });
     return this.issueTokenPair(user);
   }
 
@@ -153,6 +166,34 @@ class AuthService {
 
     await RefreshToken.revoke(record.id);
     return this.issueTokenPair(user);
+  }
+
+  // Always resolves the same way whether or not the email is registered (the
+  // controller replies with one generic message either way — no enumeration,
+  // same posture as portal-auth.service.js's requestLink). No passwordHash
+  // (a magic-link-only portal account admin invited directly, never signed up
+  // themselves) means nothing to reset either — also resolves to `null`, not
+  // an error, for the same non-enumeration reason. The raw link is returned
+  // here only because there's no real email delivery in this scope.
+  async forgotPassword(email) {
+    const user = await User.findByEmail(email);
+    if (!user || !user.passwordHash) return null;
+
+    const rawToken = await PasswordResetToken.issue(user.id);
+    return `${FRONTEND_ORIGIN}/reset-password?token=${rawToken}`;
+  }
+
+  // Single-use token (PasswordResetToken.consume marks it used in the same
+  // call that validates it) — a second attempt with the same link always
+  // fails, replay or not. Deliberately does NOT log the user in afterward
+  // (unlike magic-link verify) — a password reset should end with "go log in
+  // with your new password", not a silent new session.
+  async resetPassword(rawToken, newPassword) {
+    const record = await PasswordResetToken.consume(rawToken);
+    if (!record) throw new ApiError(401, "Link is invalid or has expired", undefined, "RESET_TOKEN_INVALID");
+
+    const passwordHash = await User.hashPassword(newPassword);
+    await User.updatePassword(record.userId, passwordHash);
   }
 }
 

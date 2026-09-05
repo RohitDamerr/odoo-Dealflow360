@@ -6,6 +6,7 @@ const {
   approveActionSchema,
   rejectOrReturnActionSchema,
   listApprovalsQuerySchema,
+  adminNoteSchema,
 } = require("./approvals.validation");
 const ApprovalsController = require("./approvals.controller");
 
@@ -21,5 +22,9 @@ router.get("/:id", AuthGuard.verify, PermissionGuard.can("approvals:read"), cont
 router.post("/:id/approve", AuthGuard.verify, PermissionGuard.can("approvals:act"), RequestValidator.body(approveActionSchema), controller.approve);
 router.post("/:id/reject", AuthGuard.verify, PermissionGuard.can("approvals:act"), RequestValidator.body(rejectOrReturnActionSchema), controller.reject);
 router.post("/:id/return", AuthGuard.verify, PermissionGuard.can("approvals:act"), RequestValidator.body(rejectOrReturnActionSchema), controller.returnForRevision);
+
+// Admin-only, deliberately a DIFFERENT permission than the three above —
+// see config/permissions.js's "approvals:admin-note" comment.
+router.post("/:id/admin-note", AuthGuard.verify, PermissionGuard.can("approvals:admin-note"), RequestValidator.body(adminNoteSchema), controller.adminNote);
 
 module.exports = router;

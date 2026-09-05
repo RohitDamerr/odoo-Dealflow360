@@ -29,6 +29,10 @@ const listQuotationsQuerySchema = Joi.object({
   page: Joi.number().integer().min(1).optional(),
   limit: Joi.number().integer().min(1).max(100).optional(),
   status: Joi.string().valid(...Quotation.STATUSES).optional(),
+  // Powers "this customer's requests" (CustomersList/UsersList detail view) —
+  // combines with (doesn't replace) a sales_rep's own repId scope, see
+  // quotation.service.js's list().
+  customerId: cuidId.optional(),
 });
 
 const discountCheckQuerySchema = Joi.object({

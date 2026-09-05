@@ -35,12 +35,15 @@ export function AuthProvider({ children }) {
     return me;
   }, []);
 
-  const signup = useCallback(async (name, email, password, role) => {
-    const createdUser = await AuthApi.signup({ name, email, password, role });
-    // signup's response already has the user (with role) — no need for a
-    // second /me round-trip like login does.
-    setUser(createdUser);
-    return createdUser;
+  const signup = useCallback(async (name, email, password) => {
+    await AuthApi.signup({ name, email, password });
+    // Every signup is now a full customer_portal account (own Customer
+    // record) — the signup response's user shape is narrow (id/name/email/
+    // role only, no customerId), so fetch the real profile the same way
+    // login() does rather than seeding state with a partial object.
+    const me = await AuthApi.me();
+    setUser(me);
+    return me;
   }, []);
 
   const loginWithPortalToken = useCallback(async (token) => {

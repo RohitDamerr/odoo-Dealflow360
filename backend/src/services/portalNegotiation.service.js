@@ -10,6 +10,19 @@ const ApiError = require("../utils/ApiError");
 // draft/pending_approval/rejected quotations aren't the customer's to touch yet.
 const NEGOTIABLE_STATUSES = [Quotation.Status.approved, Quotation.Status.sent, Quotation.Status.negotiation];
 
+// Order-independent comparison of two line-input arrays (both already in
+// Quotation.toLineInput's shape) — confirm()'s only use of this is deciding
+// whether the customer has renegotiated anything since the last approval, so
+// insertion order (which replaceLines's delete-all+recreate can shuffle even
+// with identical content) must never cause a false "changed".
+function linesMatch(a, b) {
+  if (a.length !== b.length) return false;
+  const signature = (l) => [l.productId, l.qty, l.unitPrice, l.discountPercent, l.lineType, l.subscriptionPlanId ?? ""].join("|");
+  const sortedA = a.map(signature).sort();
+  const sortedB = b.map(signature).sort();
+  return sortedA.every((s, i) => s === sortedB[i]);
+}
+
 // Handles customer comment/counter-discount/confirm actions (PS's Customer
 // Portal Negotiation Screen). On confirm, re-runs the exact same risk-score +
 // approval-routing logic quotation.service.js's submit() uses — negotiation
@@ -57,11 +70,30 @@ class PortalNegotiationService {
     });
   }
 
-  // Re-runs risk scoring against the CURRENT lines (which may have been
-  // negotiated). If the new terms exceed threshold, re-enters approval —
-  // otherwise the quotation is confirmed and ready for fulfillment.
+  // If the current lines are EXACTLY what manager/finance already approved
+  // (quotation.lastApprovedSnapshot — nothing renegotiated via counterDiscount
+  // since then), just finalize — re-running risk scoring against terms
+  // that were already approved would, for any genuinely high-risk quotation,
+  // exceed the threshold again every single time and loop straight back into
+  // another approval cycle, so confirm() could never finalize the very deals
+  // the dual-approval chain exists to greenlight. Only when the lines
+  // actually differ (a real counterDiscount changed something since) does
+  // this re-run the full risk-score + approval-routing engine — same engine
+  // quotation.service.js's submit() uses, not a parallel copy.
   async confirm(quotationId, customerId, actorId) {
     const quotation = await this._loadOwnNegotiableQuotation(quotationId, customerId);
+
+    const currentLines = Quotation.toLineInput(quotation.lines);
+    if (quotation.lastApprovedSnapshot && linesMatch(currentLines, quotation.lastApprovedSnapshot)) {
+      return prisma.$transaction(async (tx) => {
+        await tx.quotation.update({ where: { id: quotationId }, data: { status: Quotation.Status.confirmed } });
+        await AuditLog.write(
+          { entityType: "Quotation", entityId: quotationId, action: "portal_confirm", actorId, reason: "confirmed unchanged approved terms" },
+          tx
+        );
+        return { status: Quotation.Status.confirmed, requiresApproval: false };
+      });
+    }
 
     const { blendedRiskScore, lineRiskSnapshot } = await this.riskScoreService.computeBlendedRiskScore(
       quotation.lines,

@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { WarehousesApi } from "../../api/warehouses.api";
 import { ProductsApi } from "../../api/products.api";
 import { useAsync } from "../../hooks/useAsync";
-import { Loading, ErrorAlert, SuccessAlert, EmptyState, ExportButtons } from "../../components/Ui";
+import { Loading, ErrorAlert, SuccessAlert, EmptyState, ExportButtons, SearchField } from "../../components/Ui";
 import { useAuth } from "../../context/AuthContext";
 import { ROLES } from "../../constants/roles";
 
@@ -30,6 +30,14 @@ export default function WarehousesList() {
   const [stockForm, setStockForm] = useState({ productId: "", quantityOnHand: "0" });
   const [stockMsg, setStockMsg] = useState("");
   const [stockError, setStockError] = useState("");
+  const [search, setSearch] = useState("");
+
+  const filteredWarehouses = useMemo(() => {
+    if (!warehouses) return warehouses;
+    if (!search.trim()) return warehouses;
+    const q = search.toLowerCase();
+    return warehouses.filter((w) => w.name?.toLowerCase().includes(q) || w.id?.toLowerCase().includes(q));
+  }, [warehouses, search]);
   const { data: stockPage, refetch: refetchStock } = useAsync(
     () => (expanded ? WarehousesApi.listStock(expanded, { limit: 50 }) : Promise.resolve(null)),
     [expanded]
@@ -85,61 +93,97 @@ export default function WarehousesList() {
         </form>
       )}
 
+      <SearchField placeholder="Search by name or warehouse ID…" value={search} onChange={(e) => setSearch(e.target.value)} />
+
       {loading && <Loading />}
       <ErrorAlert message={error} />
       {warehouses && warehouses.length === 0 && <EmptyState label="No warehouses yet." />}
+      {filteredWarehouses && warehouses.length > 0 && filteredWarehouses.length === 0 && <EmptyState label="No matching warehouses." />}
 
-      {warehouses?.map((w) => (
-        <div className="card" key={w.id}>
-          <div className="page-header" style={{ marginBottom: 0 }}>
-            <div><strong>{w.name}</strong> <span className="muted">— shipping weight {w.shippingCostWeight}</span></div>
-            <div className="btn-row">
-              {expanded === w.id && stockPage && (
-                <ExportButtons title={`${w.name} Stock`} columns={STOCK_EXPORT_COLUMNS} rows={stockPage.data} filename={`${w.name}-stock`} />
-              )}
-              <button className="btn secondary small" onClick={() => setExpanded(expanded === w.id ? null : w.id)}>
-                {expanded === w.id ? "Hide stock" : "Manage stock"}
-              </button>
+      {filteredWarehouses?.map((w) => {
+        // Every catalog product that has NO stock row at all here yet —
+        // "products that haven't arrived here" — distinct from a stocked
+        // product that's simply at 0/reserved-out.
+        const missingProducts = expanded === w.id
+          ? (productsPage?.data || []).filter((p) => !(stockPage?.data || []).some((s) => s.productId === p.id))
+          : [];
+
+        return (
+          <div className="card" key={w.id}>
+            <div
+              className="page-header"
+              style={{ marginBottom: 0, cursor: "pointer" }}
+              onClick={() => setExpanded(expanded === w.id ? null : w.id)}
+            >
+              <div><strong>{w.name}</strong> <span className="muted">— shipping weight {w.shippingCostWeight}</span></div>
+              <div className="btn-row">
+                {expanded === w.id && stockPage && (
+                  <ExportButtons title={`${w.name} Stock`} columns={STOCK_EXPORT_COLUMNS} rows={stockPage.data} filename={`${w.name}-stock`} />
+                )}
+                <button className="btn secondary small" onClick={(e) => { e.stopPropagation(); setExpanded(expanded === w.id ? null : w.id); }}>
+                  {expanded === w.id ? "Hide stock" : "View products & stock"}
+                </button>
+              </div>
             </div>
+
+            {expanded === w.id && (
+              <div className="pop-card" style={{ marginTop: "1rem" }}>
+                <ErrorAlert message={stockError} />
+                <SuccessAlert message={stockMsg} />
+
+                {/* warehouses:config (write) is admin/finance_ops — sales_manager
+                    only has warehouses:read, so they never see the edit form, just the table below. */}
+                {isAdmin && (
+                  <form className="grid-2" style={{ gridTemplateColumns: "2fr 1fr auto", alignItems: "end", marginBottom: "1rem" }} onSubmit={handleStockSave}>
+                    <div className="field">
+                      <label>Product</label>
+                      <select required value={stockForm.productId} onChange={(e) => setStockForm({ ...stockForm, productId: e.target.value })}>
+                        <option value="">Select…</option>
+                        {(productsPage?.data || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>Qty on hand</label>
+                      <input type="number" min="0" value={stockForm.quantityOnHand} onChange={(e) => setStockForm({ ...stockForm, quantityOnHand: e.target.value })} />
+                    </div>
+                    <button className="btn small" type="submit">Save</button>
+                  </form>
+                )}
+
+                <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--brown-secondary)", marginBottom: "0.4rem" }}>Products in stock here</div>
+                <table>
+                  <thead><tr><th>Product</th><th>On hand</th><th>Reserved</th><th>Available</th></tr></thead>
+                  <tbody>
+                    {(stockPage?.data || []).map((s) => (
+                      <tr key={s.id}>
+                        <td>{s.product?.name}</td>
+                        <td>{s.quantityOnHand}</td>
+                        <td>{s.reserved}</td>
+                        <td>{s.quantityOnHand - s.reserved}</td>
+                      </tr>
+                    ))}
+                    {stockPage?.data?.length === 0 && <tr><td colSpan={4} className="muted">No stock recorded yet.</td></tr>}
+                  </tbody>
+                </table>
+
+                <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--brown-secondary)", margin: "1rem 0 0.4rem" }}>
+                  Products not yet stocked here ({missingProducts.length})
+                </div>
+                {missingProducts.length === 0 && <p className="muted" style={{ fontSize: "0.85rem" }}>Every catalog product already has a stock record here.</p>}
+                {missingProducts.length > 0 && (
+                  <ul style={{ margin: 0, paddingLeft: "1.2rem", fontSize: "0.85rem" }}>
+                    {missingProducts.map((p) => <li key={p.id}>{p.name} <span className="muted">— awaiting arrival</span></li>)}
+                  </ul>
+                )}
+
+                <div className="alert info" style={{ marginTop: "1rem" }}>
+                  Shipping tracking for incoming stock — coming soon.
+                </div>
+              </div>
+            )}
           </div>
-
-          {expanded === w.id && (
-            <div className="pop-card" style={{ marginTop: "1rem" }}>
-              <ErrorAlert message={stockError} />
-              <SuccessAlert message={stockMsg} />
-
-              {/* warehouses:config (write) is admin-only — sales_manager/finance_ops
-                  only have warehouses:read, so they never see the edit form, just the table below. */}
-              {isAdmin && (
-                <form className="grid-2" style={{ gridTemplateColumns: "2fr 1fr auto", alignItems: "end", marginBottom: "1rem" }} onSubmit={handleStockSave}>
-                  <div className="field">
-                    <label>Product</label>
-                    <select required value={stockForm.productId} onChange={(e) => setStockForm({ ...stockForm, productId: e.target.value })}>
-                      <option value="">Select…</option>
-                      {(productsPage?.data || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label>Qty on hand</label>
-                    <input type="number" min="0" value={stockForm.quantityOnHand} onChange={(e) => setStockForm({ ...stockForm, quantityOnHand: e.target.value })} />
-                  </div>
-                  <button className="btn small" type="submit">Save</button>
-                </form>
-              )}
-
-              <table>
-                <thead><tr><th>Product</th><th>On hand</th><th>Reserved</th></tr></thead>
-                <tbody>
-                  {(stockPage?.data || []).map((s) => (
-                    <tr key={s.id}><td>{s.product?.name}</td><td>{s.quantityOnHand}</td><td>{s.reserved}</td></tr>
-                  ))}
-                  {stockPage?.data?.length === 0 && <tr><td colSpan={3} className="muted">No stock recorded yet.</td></tr>}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      ))}
+        );
+      })}
     </>
   );
 }

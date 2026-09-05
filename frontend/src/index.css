@@ -91,9 +91,13 @@ a:hover { text-decoration: underline; }
 .app-shell { min-height: 100vh; display: flex; flex-direction: column; }
 
 .topbar {
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-  box-shadow: var(--elevation-1);
+  /* Olive glass — frosted, faintly translucent olive rather than a flat
+     fill, so it reads as "glassmorphism" against the linen page behind it. */
+  background: linear-gradient(135deg, rgba(40, 59, 43, 0.94) 0%, rgba(30, 44, 32, 0.97) 100%);
+  backdrop-filter: blur(14px) saturate(1.2);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  border-bottom: 2px solid var(--gold);
+  box-shadow: var(--elevation-2), 0 8px 24px rgba(20, 30, 20, 0.25);
   display: flex;
   align-items: center;
   gap: 1.5rem;
@@ -102,19 +106,35 @@ a:hover { text-decoration: underline; }
   top: 0;
   z-index: 10;
 }
-.topbar .brand { font-weight: 700; font-size: 1.1rem; margin-right: 0.5rem; color: var(--primary); }
-.topbar nav { display: flex; gap: 0.25rem; flex-wrap: wrap; flex: 1; }
-.topbar nav a {
-  color: var(--text-muted);
-  font-size: 0.85rem;
-  font-weight: 600;
-  padding: 0.4rem 0.75rem;
-  border-radius: var(--radius-card);
-  transition: all 0.15s ease;
+.topbar-left { display: flex; align-items: center; gap: 0.9rem; flex: 1; }
+.topbar .brand {
+  font-weight: 800;
+  font-size: 1.15rem;
+  color: var(--gold-lustre);
+  text-shadow: 0 0 12px rgba(212, 175, 55, 0.35);
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  transition: transform 0.3s ease, text-shadow 0.3s ease;
 }
-.topbar nav a.active { background: var(--primary); color: #fff; box-shadow: var(--elevation-1); }
-.topbar nav a:hover:not(.active) { background: var(--bg-soft); color: var(--text); }
-.topbar .who { font-size: 0.85rem; color: var(--text-muted); display: flex; align-items: center; gap: 0.75rem; }
+.topbar .brand:hover { transform: translateY(-1px); text-shadow: 0 0 18px rgba(212, 175, 55, 0.55); text-decoration: none; }
+.topbar .who { font-size: 0.85rem; color: var(--gold-bg); display: flex; align-items: center; gap: 0.75rem; }
+
+/* Left-side hamburger — replaces the old horizontal nav row (which wrapped
+   to 2 rows for a role with many links) with one control + a vertical
+   dropdown of every link this role can see. */
+.nav-menu-panel { left: 0; right: auto; width: 260px; padding: 0.5rem; }
+.nav-menu-link {
+  display: block;
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--radius-control);
+  color: var(--primary-dark);
+  font-weight: 600;
+  font-size: 0.9rem;
+  transition: all 0.3s ease;
+}
+.nav-menu-link:hover { background: var(--gold-bg); color: var(--primary); text-decoration: none; transform: translateX(3px); }
+.nav-menu-link.active { background: var(--gold); color: var(--primary-dark); }
 .badge-role {
   background: var(--gold-bg);
   color: var(--brown-secondary);
@@ -125,20 +145,158 @@ a:hover { text-decoration: underline; }
   font-weight: 700;
 }
 
-.page { padding: 1.5rem; max-width: 1180px; margin: 0 auto; width: 100%; flex: 1; }
+/* Notification bell — golden glyph on an olive-green circle, per spec.
+   Positioned relatively so the unread badge + dropdown panel can anchor
+   to it. */
+.notif-bell-wrap { position: relative; }
+.notif-bell {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--primary-dark);
+  border: 1.5px solid var(--gold);
+  color: var(--gold-lustre);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  padding: 0;
+}
+.notif-bell .material-symbols-outlined { font-size: 19px; }
+.notif-bell:hover { background: var(--primary-hover); box-shadow: 0 0 12px rgba(212, 175, 55, 0.45); border-color: var(--gold-lustre); transform: scale(1.08); }
+.notif-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--gold-lustre);
+  color: var(--primary-dark);
+  font-size: 0.65rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid var(--primary-dark);
+}
+.notif-panel {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: 320px;
+  max-height: 400px;
+  overflow-y: auto;
+  background: #fff;
+  border: 1.5px solid var(--gold);
+  border-radius: var(--radius-card);
+  box-shadow: var(--elevation-3);
+  z-index: 20;
+  padding: 0.4rem;
+}
+.notif-panel .notif-empty { padding: 1rem 0.6rem; color: var(--text-muted); font-size: 0.85rem; text-align: center; }
+.notif-item {
+  padding: 0.6rem 0.65rem;
+  border-radius: var(--radius-control);
+  border-bottom: 1px solid var(--gold-bg);
+}
+.notif-item:last-child { border-bottom: none; }
+.notif-item .notif-text { font-size: 0.85rem; color: var(--primary-dark); margin-bottom: 0.5rem; }
+.notif-item .notif-actions { display: flex; gap: 0.5rem; }
+.notif-accept, .notif-decline {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  border: 1.5px solid transparent;
+  transition: all 0.15s ease;
+}
+.notif-accept .material-symbols-outlined, .notif-decline .material-symbols-outlined { font-size: 17px; }
+.notif-accept { background: var(--success-bg); color: var(--success); border-color: var(--success-border); }
+.notif-accept:hover { background: var(--success); color: #fff; }
+.notif-decline { background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border); }
+.notif-decline:hover { background: var(--danger); color: #fff; }
+
+/* Scroll-to-top — same golden-icon-on-olive-circle language as the bell/
+   hamburger, fixed bottom-right on every page, fades in only once there's
+   somewhere to scroll back FROM. */
+.scroll-top-btn {
+  position: fixed;
+  right: 1.5rem;
+  bottom: 1.5rem;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: var(--primary-dark);
+  border: 1.5px solid var(--gold);
+  color: var(--gold-lustre);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--elevation-3);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(12px) scale(0.9);
+  transition: opacity 0.3s ease, transform 0.3s ease, box-shadow 0.3s ease, background 0.3s ease, visibility 0.3s;
+  z-index: 15;
+}
+.scroll-top-btn.visible { opacity: 1; visibility: visible; transform: translateY(0) scale(1); }
+.scroll-top-btn:hover { background: var(--primary-hover); box-shadow: 0 0 18px rgba(212, 175, 55, 0.5), var(--elevation-3); border-color: var(--gold-lustre); transform: translateY(-3px) scale(1.08); }
+.scroll-top-btn .material-symbols-outlined { font-size: 26px; }
+@media (prefers-reduced-motion: reduce) {
+  .scroll-top-btn { transition: opacity 0.2s ease, visibility 0.2s; transform: none; }
+  .scroll-top-btn:hover { transform: none; }
+}
+
+.profile-panel { width: 280px; padding: 0.7rem; }
+.profile-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.45rem 0.3rem;
+  border-bottom: 1px solid var(--gold-bg);
+  font-size: 0.85rem;
+}
+.profile-row:last-of-type { border-bottom: none; }
+.profile-k { color: var(--text-muted); font-weight: 600; }
+.profile-v { color: var(--primary-dark); text-align: right; overflow-wrap: anywhere; }
+.profile-logout { width: 100%; margin-top: 0.6rem; }
+
+/* max-width + auto margins already center content on very wide desktop
+   monitors; overflow-x:auto is the safety net for narrower desktop windows
+   (a many-column table shouldn't ever force the whole body to scroll
+   sideways under the sticky header — only this content area does). */
+.page { padding: 1.5rem; max-width: 1180px; margin: 0 auto; width: 100%; flex: 1; overflow-x: auto; }
 .page h1 { font-size: 1.5rem; margin: 0 0 1rem; color: var(--primary); font-weight: 700; }
 .page-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.75rem; }
 
 .card {
-  background: var(--surface);
+  /* Frosted glass over the linen page — translucent white + blur, not a flat
+     fill, so content behind it (page bg) softly shows through. */
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(10px) saturate(1.15);
+  -webkit-backdrop-filter: blur(10px) saturate(1.15);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   padding: 1.25rem;
   margin-bottom: 1rem;
-  box-shadow: var(--elevation-1);
-  transition: box-shadow 0.15s ease;
+  /* Neumorphic soft dual-tone shadow layered under the normal ambient
+     elevation — a faint warm-dark shadow one side, a faint light highlight
+     the other, on top of the flat card stock look. */
+  box-shadow: var(--elevation-1), 6px 6px 16px rgba(197, 155, 75, 0.08), -6px -6px 16px rgba(255, 255, 255, 0.65);
+  transition: box-shadow 0.3s ease, transform 0.3s ease, border-color 0.3s ease;
 }
-.card:hover { box-shadow: var(--elevation-2); border-color: var(--border-muted); }
+.card:hover {
+  box-shadow: var(--elevation-3), 0 0 26px rgba(212, 175, 55, 0.4), 6px 6px 16px rgba(197, 155, 75, 0.1), -6px -6px 16px rgba(255, 255, 255, 0.7);
+  border-color: var(--gold);
+  transform: translateY(-3px) scale(1.015);
+}
 
 .centered-page {
   display: flex;
@@ -174,18 +332,56 @@ a:hover { text-decoration: underline; }
 }
 
 /* "Spread open" reveal for inline create/action forms (New Product, New
-   Customer, stock editor, approval reason panel, etc.) — expands out from
-   its own top-center rather than just appearing, so toggling a form open
-   reads as a deliberate action, not a layout jump. */
+   Customer, stock editor, approval reason panel, etc.) — pops from its own
+   CENTER (button-press → pop-up-center → spreads outward), so toggling a
+   form open reads as a deliberate, springy action, not a layout jump. */
 @keyframes spreadOpen {
-  from { opacity: 0; transform: scale(0.9); transform-origin: top center; }
-  to   { opacity: 1; transform: scale(1); transform-origin: top center; }
+  from { opacity: 0; transform: scale(0.7); transform-origin: center center; }
+  to   { opacity: 1; transform: scale(1); transform-origin: center center; }
 }
 .pop-card {
-  animation: spreadOpen 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: spreadOpen 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 @media (prefers-reduced-motion: reduce) {
   .pop-card { animation: none; }
+}
+
+/* --- Page-wide entrance choreography ---
+   Every page's header sweeps down from above (top -> down); every card/row
+   of actual content rises up into place from below (bottom -> up), lightly
+   staggered so a list doesn't pop in as one flat block. Applied to elements
+   that genuinely remount per route (page-header/card/etc. live inside each
+   page's own JSX), not to the outer <main class="page"> shell itself (which
+   never unmounts between route changes, so an animation on it would never replay). */
+@keyframes pageHeaderDrop {
+  from { opacity: 0; transform: translateY(-18px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.page-header {
+  animation: pageHeaderDrop 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes riseIn {
+  from { opacity: 0; transform: translateY(24px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.card, .stat-card, .kanban-card, .record-card, .kanban-column, table tbody tr {
+  animation: riseIn 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+/* Stagger for the first handful of items in a grid/list/board/table — capped
+   so a long table doesn't leave the last rows waiting a silly amount of time
+   before they've even finished animating in. Wider spacing than a typical
+   micro-interaction (0.06s per item) so the top-to-bottom cascade down the
+   page is actually easy to see, not just a near-simultaneous flicker. */
+.grid-cards > *:nth-child(1), .record-grid > *:nth-child(1), .kanban-board > *:nth-child(1), table tbody tr:nth-child(1) { animation-delay: 0.05s; }
+.grid-cards > *:nth-child(2), .record-grid > *:nth-child(2), .kanban-board > *:nth-child(2), table tbody tr:nth-child(2) { animation-delay: 0.11s; }
+.grid-cards > *:nth-child(3), .record-grid > *:nth-child(3), .kanban-board > *:nth-child(3), table tbody tr:nth-child(3) { animation-delay: 0.17s; }
+.grid-cards > *:nth-child(4), .record-grid > *:nth-child(4), .kanban-board > *:nth-child(4), table tbody tr:nth-child(4) { animation-delay: 0.23s; }
+.grid-cards > *:nth-child(5), .record-grid > *:nth-child(5), .kanban-board > *:nth-child(5), table tbody tr:nth-child(5) { animation-delay: 0.29s; }
+.grid-cards > *:nth-child(n+6), .record-grid > *:nth-child(n+6), .kanban-board > *:nth-child(n+6), table tbody tr:nth-child(n+6) { animation-delay: 0.35s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .page-header, .card, .stat-card, .kanban-card, .record-card, .kanban-column, table tbody tr { animation: none; }
 }
 .auth-card {
   width: 100%;
@@ -195,6 +391,7 @@ a:hover { text-decoration: underline; }
 .auth-card h1 { text-align: center; font-size: 1.3rem; color: var(--primary); }
 .auth-card .subtitle { text-align: center; color: var(--text-muted); font-size: 0.9rem; margin-top: -0.5rem; margin-bottom: 1.25rem; }
 .auth-switch { text-align: center; margin-top: 1rem; font-size: 0.9rem; color: var(--text-muted); }
+.auth-forgot { text-align: right; margin-top: -0.4rem; font-size: 0.82rem; }
 
 @keyframes fieldEnter {
   from { opacity: 0; transform: translateY(8px); }
@@ -216,7 +413,14 @@ form.stack { display: flex; flex-direction: column; gap: 0.85rem; }
 .field label { font-size: 0.8rem; font-weight: 600; color: var(--brown-secondary); }
 
 input, select, textarea {
-  font: inherit;
+  /* A flex item's default min-width is "auto" (its own content size), which
+     wins over a flex-column parent's align-items:stretch — an <input>'s
+     browser-default intrinsic width (~size=20) can end up WIDER than a
+     narrow grid column (e.g. .grid-2's Price/Unit pair) and spill past the
+     card's edge. width:100% + min-width:0 makes it always fill/shrink to
+     whatever box it's actually in (.field, .grid-2 cell, etc.) instead. */
+  width: 100%;
+  min-width: 0;
   padding: 0.5rem 0.7rem;
   height: 36px;
   border: 1px solid var(--border);
@@ -225,6 +429,26 @@ input, select, textarea {
   color: var(--brown);
 }
 textarea { height: auto; min-height: 4rem; resize: vertical; }
+
+.password-field { position: relative; }
+.password-field input { width: 100%; padding-right: 2.4rem; }
+.password-toggle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 36px;
+  width: 2.4rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--text-muted);
+  padding: 0;
+}
+.password-toggle:hover { color: var(--primary); }
+.password-toggle .material-symbols-outlined { font-size: 19px; }
 input:focus, select:focus, textarea:focus {
   outline: none;
   border-color: var(--primary);
@@ -241,7 +465,7 @@ input:focus, select:focus, textarea:focus {
   color: #fff;
   transition: all 0.15s ease;
 }
-.btn:hover { background: var(--primary-hover); box-shadow: var(--elevation-1); transform: translateY(-1px); }
+.btn:hover { background: var(--primary-hover); box-shadow: var(--elevation-1), 0 0 14px rgba(212, 175, 55, 0.4); transform: translateY(-1px); }
 .btn:active { transform: translateY(0); }
 .btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; box-shadow: none; }
 .btn.secondary {
@@ -260,11 +484,32 @@ input:focus, select:focus, textarea:focus {
 .alert.success { background: var(--success-bg); color: var(--success); border-color: var(--success-border); }
 .alert.info { background: var(--warn-bg); color: var(--warn-text); border-color: var(--warn-border); }
 
-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+/* border-collapse:separate (not collapse) + border-spacing:0 — needed for
+   border-radius to actually clip the table's corners, and to let individual
+   rows pop out with their own shadow on hover without a collapsed border
+   grid fighting it. */
+table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--elevation-2), 6px 6px 16px rgba(197, 155, 75, 0.06), -6px -6px 16px rgba(255, 255, 255, 0.5);
+}
 th, td { text-align: left; padding: 0.65rem 0.7rem; border-bottom: 1px solid var(--border); }
 th { background: var(--bg-soft); color: var(--brown-secondary); font-weight: 700; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; }
+th:first-child { border-top-left-radius: var(--radius-card); }
+th:last-child { border-top-right-radius: var(--radius-card); }
+tbody tr:last-child td { border-bottom: none; }
+tbody tr:last-child td:first-child { border-bottom-left-radius: var(--radius-card); }
+tbody tr:last-child td:last-child { border-bottom-right-radius: var(--radius-card); }
 tbody tr:nth-child(even) td { background: #faf9f6; }
+/* Row hover — highlight + a small "pop" (lift + scale + its own shadow,
+   raised above sibling rows so the shadow isn't clipped by them). */
+tbody tr { transition: transform 0.3s ease, box-shadow 0.3s ease; }
 tr:hover td { background: var(--primary-tint); }
+tbody tr:hover { transform: scale(1.008) translateY(-1px); box-shadow: var(--elevation-2), 0 0 14px rgba(212, 175, 55, 0.25); position: relative; z-index: 1; }
 
 .status-pill {
   display: inline-block;
@@ -289,14 +534,23 @@ tr:hover td { background: var(--primary-tint); }
 .grid-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem; }
 .stat-card {
   position: relative;
-  background: var(--primary);
+  /* Olive glass film over the deep primary — frosted rather than a flat fill. */
+  background: linear-gradient(135deg, rgba(40, 59, 43, 0.92), rgba(30, 44, 32, 0.96));
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(212, 175, 55, 0.25);
   border-radius: var(--radius-card);
   padding: 1.1rem 1.25rem;
   box-shadow: var(--elevation-1);
   overflow: hidden;
-  transition: box-shadow 0.15s ease, transform 0.15s ease;
+  transition: box-shadow 0.3s ease, transform 0.3s ease, border-color 0.3s ease;
 }
-.stat-card:hover { box-shadow: var(--elevation-2); transform: translateY(-2px); }
+.stat-card:hover {
+  box-shadow: var(--elevation-3), 0 0 32px rgba(212, 175, 55, 0.5);
+  border-color: var(--gold-lustre);
+  transform: translateY(-5px) scale(1.045);
+  z-index: 1;
+}
 .stat-card::before {
   content: "";
   position: absolute;
@@ -330,12 +584,15 @@ tr:hover td { background: var(--primary-tint); }
 
 /* --- Kanban board (Quotations pipeline) --- */
 .kanban-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-bottom: 1rem; }
-.kanban-toolbar .search-field { position: relative; flex: 1; min-width: 200px; max-width: 320px; }
-.kanban-toolbar .search-field .material-symbols-outlined {
+/* Generic search box — used standalone (Users/Products/Customers/Warehouses'
+   page-level search) as well as inside .kanban-toolbar (Quotations). */
+.search-field { position: relative; flex: 1; min-width: 200px; max-width: 320px; margin-bottom: 1rem; }
+.kanban-toolbar .search-field { margin-bottom: 0; }
+.search-field .material-symbols-outlined {
   position: absolute; left: 0.6rem; top: 50%; transform: translateY(-50%);
   color: var(--text-muted); font-size: 18px;
 }
-.kanban-toolbar .search-field input { width: 100%; padding-left: 2rem; }
+.search-field input { width: 100%; padding-left: 2rem; }
 
 .kanban-board {
   display: grid;
@@ -368,19 +625,21 @@ tr:hover td { background: var(--primary-tint); }
 }
 .kanban-cards { display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
 .kanban-card {
-  background: var(--surface);
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(8px) saturate(1.1);
+  -webkit-backdrop-filter: blur(8px) saturate(1.1);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   padding: 0.75rem 0.85rem;
   cursor: pointer;
   box-shadow: var(--elevation-1);
-  transition: box-shadow 0.15s ease, transform 0.15s ease;
+  transition: box-shadow 0.3s ease, transform 0.3s ease;
   display: block;
   min-width: 0;
   max-width: 100%;
   overflow-wrap: break-word;
 }
-.kanban-card:hover { box-shadow: var(--elevation-2); transform: translateY(-2px); text-decoration: none; }
+.kanban-card:hover { box-shadow: var(--elevation-3), 0 0 22px rgba(212, 175, 55, 0.4); border-color: var(--gold); transform: translateY(-3px) scale(1.025); text-decoration: none; z-index: 1; position: relative; }
 .kanban-card .top-row { display: flex; align-items: start; justify-content: space-between; gap: 0.5rem; min-width: 0; }
 .kanban-card .customer-name { font-weight: 700; color: var(--primary); font-size: 0.92rem; overflow-wrap: break-word; word-break: break-word; }
 .kanban-card .tier { font-size: 0.7rem; color: var(--brown-secondary); text-transform: capitalize; margin-top: 0.15rem; }
@@ -398,23 +657,43 @@ tr:hover td { background: var(--primary-tint); }
    Level 3 elevation per DESIGN.md: deepest ambient shadow + a gold hairline
    accent along the top edge, reserved for modals/flyouts. */
 @keyframes modalFadeIn { from { opacity: 0; } to { opacity: 1; } }
-@keyframes modalPanelIn { from { opacity: 0; transform: scale(0.94) translateY(10px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+/* Pop-from-center: the panel appears small at the overlay's dead center and
+   springs outward to full size — reads as "the button's press landed here
+   and spread open", not just a plain fade/slide. */
+@keyframes modalPanelIn {
+  from { opacity: 0; transform: scale(0.3); }
+  60%  { opacity: 1; }
+  to   { opacity: 1; transform: scale(1); }
+}
 .modal-overlay {
   position: fixed; inset: 0; z-index: 100;
-  background: rgba(27, 28, 25, 0.45);
-  backdrop-filter: blur(2px);
+  background: rgba(27, 28, 25, 0.5);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   display: flex; align-items: center; justify-content: center;
   padding: 1rem;
   animation: modalFadeIn 0.15s ease-out both;
 }
 .modal-panel {
-  background: var(--surface);
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(16px) saturate(1.1);
+  -webkit-backdrop-filter: blur(16px) saturate(1.1);
+  border: 1px solid rgba(212, 175, 55, 0.4);
   border-radius: var(--radius-card);
   border-top: 3px solid var(--gold);
-  box-shadow: var(--elevation-3);
+  box-shadow: var(--elevation-3), 0 0 40px rgba(212, 175, 55, 0.2);
   width: 100%; max-width: 420px;
   padding: 1.5rem;
-  animation: modalPanelIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: center center;
+  animation: modalPanelIn 0.32s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+/* Wider variant — detail views with a table inside (e.g. CustomerDetailModal's
+   requests/deal-history) need more room than a plain KPI-style summary. */
+.modal-panel.wide { max-width: 640px; }
+.modal-panel table { font-size: 0.82rem; }
+.modal-panel .code-num, .modal-panel td { overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) {
+  .modal-overlay, .modal-panel { animation: none; }
 }
 .modal-panel .modal-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
 .modal-panel .modal-header h2 { margin: 0; font-size: 1.15rem; color: var(--primary); display: flex; align-items: center; gap: 0.4rem; }
@@ -428,6 +707,14 @@ tr:hover td { background: var(--primary-tint); }
 .modal-row .modal-row-label { color: var(--text-muted); }
 .modal-row .modal-row-value { font-weight: 700; color: var(--primary); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 1rem; }
+
+/* Narrower desktop/laptop windows (a split-screen editor next to the app,
+   a smaller laptop panel, etc.) — tighten spacing a bit rather than letting
+   content feel cramped or force a wider layout than the window actually has. */
+@media (max-width: 1280px) {
+  .page { padding: 1.1rem; }
+  .grid-cards { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+}
 
 @media (max-width: 640px) {
   .grid-2 { grid-template-columns: 1fr; }
@@ -453,15 +740,17 @@ tr:hover td { background: var(--primary-tint); }
    pipeline (those pages have no status-column concept to group by). --- */
 .record-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem; }
 .record-card {
-  background: var(--surface);
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(8px) saturate(1.1);
+  -webkit-backdrop-filter: blur(8px) saturate(1.1);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   padding: 1rem;
   box-shadow: var(--elevation-1);
   min-width: 0;
-  transition: box-shadow 0.15s ease, transform 0.15s ease;
+  transition: box-shadow 0.3s ease, transform 0.3s ease;
 }
-.record-card:hover { box-shadow: var(--elevation-2); transform: translateY(-2px); }
+.record-card:hover { box-shadow: var(--elevation-3), 0 0 22px rgba(212, 175, 55, 0.4); border-color: var(--gold); transform: translateY(-3px) scale(1.025); z-index: 1; position: relative; }
 .record-card .record-title { font-weight: 700; color: var(--primary); font-size: 0.95rem; overflow-wrap: break-word; }
 .record-card .record-field { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.82rem; padding: 0.3rem 0; border-bottom: 1px dashed var(--border); }
 .record-card .record-field:last-child { border-bottom: none; }

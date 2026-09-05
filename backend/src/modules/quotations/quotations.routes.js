@@ -29,7 +29,13 @@ router.get("/:id", AuthGuard.verify, PermissionGuard.can("quotations:read"), con
 router.get("/:id/upsell-suggestions", AuthGuard.verify, PermissionGuard.can("quotations:read"), controller.upsellSuggestions);
 router.get("/:id/messages", AuthGuard.verify, PermissionGuard.can("quotations:read"), controller.messages);
 router.post("/:id/messages", AuthGuard.verify, PermissionGuard.can("quotations:create"), RequestValidator.body(postMessageSchema), controller.postMessage);
-router.patch("/:id/lines", AuthGuard.verify, PermissionGuard.can("quotations:create"), RequestValidator.body(replaceLinesSchema), controller.replaceLines);
+// "quotations:edit-lines", not "quotations:create" — sales_manager reaches
+// this too now (adjusting a discount during their approval review), but
+// never quotation creation/messaging (those stay create-only). Which edit
+// is actually allowed (rep's own draft vs. manager's pending_approval
+// review) is a further, per-role check inside quotation.service.js's
+// replaceLines().
+router.patch("/:id/lines", AuthGuard.verify, PermissionGuard.can("quotations:edit-lines"), RequestValidator.body(replaceLinesSchema), controller.replaceLines);
 router.post("/:id/submit", AuthGuard.verify, PermissionGuard.can("quotations:submit"), controller.submit);
 
 module.exports = router;

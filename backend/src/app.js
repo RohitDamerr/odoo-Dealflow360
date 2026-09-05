@@ -13,6 +13,8 @@ const ApiError = require("./utils/ApiError");
 const healthRoutes = require("./modules/health/health.routes");
 const authRoutes = require("./modules/auth/auth.routes");
 const usersRoutes = require("./modules/users/users.routes");
+const rolesRoutes = require("./modules/roles/roles.routes");
+const roleInvitationsRoutes = require("./modules/roleInvitations/roleInvitations.routes");
 const productsRoutes = require("./modules/products/products.routes");
 const pricelistsRoutes = require("./modules/pricelists/pricelists.routes");
 const discountTiersRoutes = require("./modules/discount-tiers/discount-tiers.routes");
@@ -43,8 +45,12 @@ app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 // Generous backstop for the rest of the API; auth routes stack the stricter limiter on top.
 app.use("/api", RateLimiter.api);
 
-app.use("/api/auth", RateLimiter.auth, authRoutes);
+// RateLimiter.auth is now applied per-route inside auth.routes.js (only on
+// the genuinely credential/spam-guessable endpoints) — not blanket here.
+app.use("/api/auth", authRoutes);
 app.use("/api/users", usersRoutes);
+app.use("/api/roles", rolesRoutes);
+app.use("/api/role-invitations", roleInvitationsRoutes);
 app.use("/api/products", productsRoutes);
 app.use("/api/pricelists", pricelistsRoutes);
 app.use("/api/discount-tiers", discountTiersRoutes);

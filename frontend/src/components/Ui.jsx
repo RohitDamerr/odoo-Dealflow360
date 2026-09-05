@@ -19,6 +19,50 @@ export function StatusPill({ status }) {
   return <span className={`status-pill ${status}`}>{status.replace(/_/g, " ")}</span>;
 }
 
+// Password `<input>` + an eye toggle to reveal/hide it while typing — used by
+// Login/Register (and anywhere else a password is entered). Wraps the same
+// `.field` markup every other labeled input uses, so it drops in without
+// disturbing form.stack's spacing.
+export function PasswordField({ id, label, value, onChange, autoComplete, required, minLength }) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <div className="password-field">
+        <input
+          id={id}
+          type={visible ? "text" : "password"}
+          required={required}
+          minLength={minLength}
+          value={value}
+          onChange={onChange}
+          autoComplete={autoComplete}
+        />
+        <button
+          type="button"
+          className="password-toggle"
+          onClick={() => setVisible((v) => !v)}
+          aria-label={visible ? "Hide password" : "Show password"}
+        >
+          <span className="material-symbols-outlined">{visible ? "visibility_off" : "visibility"}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Shared search box — Quotations' kanban toolbar had its own inline version
+// first; Users/Products/Customers/Warehouses now reuse this exact markup so
+// the icon/input styling (index.css's .search-field) only needs to exist once.
+export function SearchField({ value, onChange, placeholder }) {
+  return (
+    <div className="search-field">
+      <span className="material-symbols-outlined">search</span>
+      <input placeholder={placeholder} value={value} onChange={onChange} />
+    </div>
+  );
+}
+
 export function Loading({ label = "Loading…" }) {
   return <div className="empty-state">{label}</div>;
 }
@@ -29,10 +73,10 @@ export function EmptyState({ label = "Nothing here yet." }) {
 
 // Quick-peek modal — a summary popup opened from a card, not a full page.
 // Clicking the overlay or the × closes it; content + actions are up to the caller.
-export function Modal({ title, icon, onClose, children }) {
+export function Modal({ title, icon, onClose, children, wide }) {
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+      <div className={`modal-panel${wide ? " wide" : ""}`} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>
             {icon && <span className="material-symbols-outlined">{icon}</span>}

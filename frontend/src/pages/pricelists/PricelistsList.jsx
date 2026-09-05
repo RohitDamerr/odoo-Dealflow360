@@ -4,16 +4,25 @@ import { ProductsApi } from "../../api/products.api";
 import { useAsync } from "../../hooks/useAsync";
 import { Loading, ErrorAlert, EmptyState, ViewToggle, ExportButtons, RecordCard } from "../../components/Ui";
 
-const TIERS = ["bronze", "silver", "gold"];
+const TIERS = ["bronze", "silver", "gold", "platinum"];
 const ADJUSTMENT_TYPES = ["none", "percent_off", "fixed_price"];
 
 const emptyForm = { productId: "", tier: "bronze", currency: "USD", adjustmentType: "none", adjustmentValue: "" };
+
+// Human-readable adjustment label — "percent_off (10)" read like raw enum
+// dump; "10% off" / "$450 fixed price" reads like an actual price sheet.
+function formatAdjustment(pl) {
+  if (pl.adjustmentType === "none") return "—";
+  if (pl.adjustmentType === "percent_off") return `${pl.adjustmentValue}% off`;
+  if (pl.adjustmentType === "fixed_price") return `$${pl.adjustmentValue.toFixed(2)} fixed price`;
+  return `${pl.adjustmentType} (${pl.adjustmentValue})`;
+}
 
 const EXPORT_COLUMNS = [
   { header: "Product", key: "product.name" },
   { header: "Tier", key: "tier" },
   { header: "Currency", key: "currency" },
-  { header: "Adjustment", key: (pl) => (pl.adjustmentType === "none" ? "—" : `${pl.adjustmentType} (${pl.adjustmentValue})`) },
+  { header: "Adjustment", key: formatAdjustment },
 ];
 
 export default function PricelistsList() {
@@ -113,7 +122,7 @@ export default function PricelistsList() {
             {data.data.map((pl) => (
               <tr key={pl.id}>
                 <td>{pl.product?.name}</td><td>{pl.tier}</td><td>{pl.currency}</td>
-                <td>{pl.adjustmentType === "none" ? "—" : `${pl.adjustmentType} (${pl.adjustmentValue})`}</td>
+                <td>{formatAdjustment(pl)}</td>
                 <td><button className="btn secondary small" onClick={() => handleDelete(pl.id)}>Delete</button></td>
               </tr>
             ))}
@@ -130,7 +139,7 @@ export default function PricelistsList() {
               fields={[
                 { label: "Tier", value: pl.tier },
                 { label: "Currency", value: pl.currency },
-                { label: "Adjustment", value: pl.adjustmentType === "none" ? "—" : `${pl.adjustmentType} (${pl.adjustmentValue})` },
+                { label: "Adjustment", value: formatAdjustment(pl) },
                 { label: "", value: <button className="btn secondary small" onClick={() => handleDelete(pl.id)}>Delete</button> },
               ]}
             />

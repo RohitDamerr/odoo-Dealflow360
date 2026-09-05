@@ -1,16 +1,19 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { CustomersApi } from "../../api/customers.api";
 import { useAsync } from "../../hooks/useAsync";
-import { Loading, ErrorAlert, SuccessAlert, EmptyState, ViewToggle, ExportButtons, RecordCard } from "../../components/Ui";
+import { Loading, ErrorAlert, SuccessAlert, EmptyState, ViewToggle, ExportButtons, RecordCard, SearchField } from "../../components/Ui";
+import CustomerDetailModal from "../../components/CustomerDetailModal";
 import { useAuth } from "../../context/AuthContext";
 import { ROLES } from "../../constants/roles";
+import { TIERS, TIER_LABELS } from "../../constants/tiers";
 
 const emptyForm = { name: "", email: "", tier: "bronze" };
 
 const EXPORT_COLUMNS = [
+  { header: "Customer ID", key: "id" },
   { header: "Name", key: "name" },
   { header: "Email", key: "email" },
-  { header: "Tier", key: "tier" },
+  { header: "Tier", key: (c) => TIER_LABELS[c.tier] || c.tier },
 ];
 
 export default function CustomersList() {
@@ -23,8 +26,17 @@ export default function CustomersList() {
   const [inviteMsg, setInviteMsg] = useState("");
   const [inviteError, setInviteError] = useState("");
   const [view, setView] = useState("table");
+  const [detailId, setDetailId] = useState(null); // customerId currently shown in the detail modal
+  const [search, setSearch] = useState("");
 
   const isAdmin = user.role === ROLES.admin;
+
+  const filtered = useMemo(() => {
+    const rows = data?.data || [];
+    if (!search.trim()) return rows;
+    const q = search.toLowerCase();
+    return rows.filter((c) => c.name?.toLowerCase().includes(q) || c.email?.toLowerCase().includes(q) || c.id?.toLowerCase().includes(q));
+  }, [data, search]);
 
   async function handleCreate(e) {
     e.preventDefault();
@@ -77,50 +89,61 @@ export default function CustomersList() {
           <div className="field">
             <label>Tier</label>
             <select value={form.tier} onChange={(e) => setForm({ ...form, tier: e.target.value })}>
-              <option value="bronze">Bronze</option>
-              <option value="silver">Silver</option>
-              <option value="gold">Gold</option>
+              {TIERS.map((t) => <option key={t} value={t}>{TIER_LABELS[t]}</option>)}
             </select>
           </div>
           <button className="btn" type="submit" disabled={submitting}>{submitting ? "Creating…" : "Create"}</button>
         </form>
       )}
 
+      <SearchField placeholder="Search by name, email, or customer ID…" value={search} onChange={(e) => setSearch(e.target.value)} />
+
       <ErrorAlert message={error || inviteError} />
       <SuccessAlert message={inviteMsg} />
       {loading && <Loading />}
 
-      {data && data.data.length === 0 && <EmptyState label="No customers yet." />}
+      {data && filtered.length === 0 && <EmptyState label="No matching customers." />}
 
-      {data && data.data.length > 0 && view === "table" && (
+      {data && filtered.length > 0 && view === "table" && (
         <table>
-          <thead><tr><th>Name</th><th>Email</th><th>Tier</th>{isAdmin && <th></th>}</tr></thead>
+          <thead><tr><th>Customer ID</th><th>Name</th><th>Email</th><th>Tier</th>{isAdmin && <th></th>}</tr></thead>
           <tbody>
-            {data.data.map((c) => (
-              <tr key={c.id}>
-                <td>{c.name}</td><td>{c.email}</td><td>{c.tier}</td>
-                {isAdmin && <td><button className="btn secondary small" onClick={() => handleInvite(c.id)}>Portal invite</button></td>}
+            {filtered.map((c) => (
+              <tr key={c.id} onClick={() => setDetailId(c.id)} style={{ cursor: "pointer" }}>
+                <td className="code-num muted" style={{ fontSize: "0.78rem" }}>{c.id}</td>
+                <td>{c.name}</td><td>{c.email}</td><td>{TIER_LABELS[c.tier] || c.tier}</td>
+                {isAdmin && (
+                  <td>
+                    <button className="btn secondary small" onClick={(e) => { e.stopPropagation(); handleInvite(c.id); }}>Portal invite</button>
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
         </table>
       )}
 
-      {data && data.data.length > 0 && view === "card" && (
+      {data && filtered.length > 0 && view === "card" && (
         <div className="record-grid">
-          {data.data.map((c) => (
+          {filtered.map((c) => (
             <RecordCard
               key={c.id}
               title={c.name}
+              onClick={() => setDetailId(c.id)}
               fields={[
+                { label: "Customer ID", value: c.id },
                 { label: "Email", value: c.email },
-                { label: "Tier", value: c.tier },
-                ...(isAdmin ? [{ label: "", value: <button className="btn secondary small" onClick={() => handleInvite(c.id)}>Portal invite</button> }] : []),
+                { label: "Tier", value: TIER_LABELS[c.tier] || c.tier },
+                ...(isAdmin
+                  ? [{ label: "", value: <button className="btn secondary small" onClick={(e) => { e.stopPropagation(); handleInvite(c.id); }}>Portal invite</button> }]
+                  : []),
               ]}
             />
           ))}
         </div>
       )}
+
+      {detailId && <CustomerDetailModal customerId={detailId} onClose={() => setDetailId(null)} />}
     </>
   );
 }
