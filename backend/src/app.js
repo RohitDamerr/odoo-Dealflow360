@@ -17,6 +17,7 @@ const productsRoutes = require("./modules/products/products.routes");
 const pricelistsRoutes = require("./modules/pricelists/pricelists.routes");
 const discountTiersRoutes = require("./modules/discount-tiers/discount-tiers.routes");
 const quotationsRoutes = require("./modules/quotations/quotations.routes");
+const approvalsRoutes = require("./modules/approvals/approvals.routes");
 
 const app = express();
 
@@ -40,6 +41,7 @@ app.use("/api/products", productsRoutes);
 app.use("/api/pricelists", pricelistsRoutes);
 app.use("/api/discount-tiers", discountTiersRoutes);
 app.use("/api/quotations", quotationsRoutes);
+app.use("/api/approvals", approvalsRoutes);
 
 app.use((req, res, next) => next(new ApiError(404, `Route not found: ${req.method} ${req.originalUrl}`)));
 

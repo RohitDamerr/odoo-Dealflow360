@@ -22,6 +22,9 @@ class PricingService {
   }
 
   // Batched — one query for all products/pricelists in the line set, not N.
+  // Matched back to each line via a Map (O(1) per line) instead of .find()
+  // (O(products) per line) — a quotation with many lines against many
+  // distinct products would otherwise re-scan the whole products array per line.
   async priceLines(lines, tier) {
     const productIds = [...new Set(lines.map((l) => l.productId))];
     const [products, priceLists] = await Promise.all([
@@ -29,10 +32,13 @@ class PricingService {
       PriceList.findManyFor(productIds, tier, DEFAULT_CURRENCY),
     ]);
 
+    const productById = new Map(products.map((p) => [p.id, p]));
+    const priceListByProductId = new Map(priceLists.map((p) => [p.productId, p]));
+
     return lines.map((line) => {
-      const product = products.find((p) => p.id === line.productId);
+      const product = productById.get(line.productId);
       if (!product) throw new ApiError(404, `Product not found: ${line.productId}`);
-      const priceRow = priceLists.find((p) => p.productId === line.productId);
+      const priceRow = priceListByProductId.get(line.productId);
       return { ...line, unitPrice: this.resolveUnitPrice(product.price, priceRow) };
     });
   }

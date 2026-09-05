@@ -1,9 +1,11 @@
+const prisma = require("../../config/prisma");
 const Quotation = require("../../models/Quotation");
 const Customer = require("../../models/Customer");
 const Product = require("../../models/Product");
 const AuditLog = require("../../models/AuditLog");
 const PricingService = require("../../services/pricing.service");
 const RiskScoreService = require("../../services/riskScore.service");
+const ApprovalRoutingService = require("../../services/approvalRouting.service");
 const ApiError = require("../../utils/ApiError");
 
 // Data-scope layer (RBAC.md §4) — same query, different filter per role.
@@ -14,26 +16,32 @@ function quotationScope(user) {
 }
 
 class QuotationService {
-  constructor(pricingService = new PricingService(), riskScoreService = new RiskScoreService()) {
+  constructor(
+    pricingService = new PricingService(),
+    riskScoreService = new RiskScoreService(),
+    approvalRoutingService = new ApprovalRoutingService()
+  ) {
     this.pricingService = pricingService;
     this.riskScoreService = riskScoreService;
+    this.approvalRoutingService = approvalRoutingService;
   }
 
+  // Quotation.create + AuditLog.write commit/rollback together — a crash
+  // between the two can't leave a quotation with no audit trail.
   async create({ customerId, repId, lines }) {
     const customer = await Customer.findById(customerId);
     if (!customer) throw new ApiError(404, "Customer not found");
 
     const pricedLines = await this.pricingService.priceLines(lines, customer.tier);
-    const quotation = await Quotation.create({
-      customerId,
-      repId,
-      customerName: customer.name,
-      customerTier: customer.tier,
-      lines: pricedLines,
-    });
 
-    await AuditLog.write({ entityType: "Quotation", entityId: quotation.id, action: "create", actorId: repId });
-    return quotation;
+    return prisma.$transaction(async (tx) => {
+      const quotation = await Quotation.create(
+        { customerId, repId, customerName: customer.name, customerTier: customer.tier, lines: pricedLines },
+        tx
+      );
+      await AuditLog.write({ entityType: "Quotation", entityId: quotation.id, action: "create", actorId: repId }, tx);
+      return quotation;
+    });
   }
 
   async getOne(id, user) {
@@ -60,15 +68,20 @@ class QuotationService {
     }
 
     const pricedLines = await this.pricingService.priceLines(lines, quotation.customerTier);
-    const updated = await Quotation.replaceLines(id, pricedLines);
-    await AuditLog.write({ entityType: "Quotation", entityId: id, action: "update_lines", actorId: actor.id });
-    return updated;
+
+    return prisma.$transaction(async (tx) => {
+      const updated = await Quotation.replaceLines(id, pricedLines, tx);
+      await AuditLog.write({ entityType: "Quotation", entityId: id, action: "update_lines", actorId: actor.id }, tx);
+      return updated;
+    });
   }
 
-  // Computes + persists the blended risk score, sets the resulting status.
-  // Does NOT create the ApprovalRequest chain — that hand-off is the next
-  // module (approvalRouting.service.js), which will call this and act on
-  // `levels`. This module's job ends at "here's the score and the status."
+  // Computes the blended risk score, then persists it with an atomic
+  // conditional update (Quotation.updateAfterSubmit) so two concurrent
+  // submits of the same quotation can't both succeed — the loser gets a 409
+  // instead of silently double-writing/double-logging. If approval is
+  // needed, the first ApprovalRequest is created in the same transaction
+  // (approvalRouting.service.js) — everything commits or rolls back together.
   async submit(id, actor) {
     const quotation = await this.getOne(id, actor);
     if (quotation.status !== Quotation.Status.draft) {
@@ -82,14 +95,30 @@ class QuotationService {
     const { riskLevel, levels } = await this.riskScoreService.determineApprovalLevel(blendedRiskScore);
     const status = levels.length ? Quotation.Status.pending_approval : Quotation.Status.approved;
 
-    const updated = await Quotation.updateAfterSubmit(id, { blendedRiskScore, riskLevel, lineRiskSnapshot, status });
+    const updated = await prisma.$transaction(async (tx) => {
+      const matchedCount = await Quotation.updateAfterSubmit(id, { blendedRiskScore, riskLevel, lineRiskSnapshot, status }, tx);
+      if (matchedCount === 0) {
+        throw new ApiError(409, "This quotation was already submitted by another request");
+      }
 
-    await AuditLog.write({
-      entityType: "Quotation",
-      entityId: id,
-      action: "submit",
-      actorId: actor.id,
-      reason: `blended risk score ${blendedRiskScore} (${riskLevel})`,
+      await AuditLog.write(
+        {
+          entityType: "Quotation",
+          entityId: id,
+          action: "submit",
+          actorId: actor.id,
+          reason: `blended risk score ${blendedRiskScore} (${riskLevel})`,
+        },
+        tx
+      );
+
+      if (levels.length) {
+        await this.approvalRoutingService.createApprovalChain({ id, riskLevel }, actor.id, tx);
+      }
+
+      // updateMany doesn't return the row — merge in-memory instead of an
+      // extra round-trip; we already know exactly what fields changed.
+      return { ...quotation, blendedRiskScore, riskLevel, lineRiskSnapshot, status };
     });
 
     return { quotation: updated, levels };
