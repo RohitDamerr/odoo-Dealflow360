@@ -1,6 +1,8 @@
 const mongoose = require("mongoose");
+const bcrypt = require("bcryptjs");
 
 const ROLES = ["admin", "sales_rep", "sales_manager", "finance_ops", "customer_portal"];
+const SALT_ROUNDS = 10;
 
 const userSchema = new mongoose.Schema(
   {
@@ -16,7 +18,7 @@ const userSchema = new mongoose.Schema(
       },
     },
 
-    // portal users authenticate via magic link (AUTH.md §3) and are tied to exactly one customer
+    // portal users authenticate via magic link and are tied to exactly one customer
     customerId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Customer",
@@ -28,8 +30,23 @@ const userSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-// login lookup — see ARCHITECTURE.md §4b
+// login lookup
 userSchema.index({ email: 1 }, { unique: true });
+
+// --- instance methods: behavior that belongs to a single user document ---
+userSchema.methods.comparePassword = function (plainPassword) {
+  if (!this.passwordHash) return Promise.resolve(false);
+  return bcrypt.compare(plainPassword, this.passwordHash);
+};
+
+// --- statics: behavior that belongs to the collection as a whole ---
+userSchema.statics.findByEmail = function (email) {
+  return this.findOne({ email });
+};
+
+userSchema.statics.hashPassword = function (plainPassword) {
+  return bcrypt.hash(plainPassword, SALT_ROUNDS);
+};
 
 userSchema.set("toJSON", {
   transform: (_doc, ret) => {
@@ -38,5 +55,7 @@ userSchema.set("toJSON", {
   },
 });
 
-module.exports = mongoose.model("User", userSchema);
-module.exports.ROLES = ROLES;
+const User = mongoose.model("User", userSchema);
+User.ROLES = ROLES;
+
+module.exports = User;

@@ -1,14 +1,15 @@
 const express = require("express");
-const auth = require("../../middleware/auth.middleware");
-const validate = require("../../middleware/validate.middleware");
+const AuthGuard = require("../../middleware/auth.middleware");
+const RequestValidator = require("../../middleware/validate.middleware");
 const { signupSchema, loginSchema } = require("./auth.validation");
-const controller = require("./auth.controller");
+const AuthController = require("./auth.controller");
 
 const router = express.Router();
+const controller = new AuthController();
 
-router.post("/signup", validate(signupSchema), controller.signup);
-router.post("/login", validate(loginSchema), controller.login);
+router.post("/signup", RequestValidator.body(signupSchema), controller.signup);
+router.post("/login", RequestValidator.body(loginSchema), controller.login);
 router.post("/logout", controller.logout);
-router.get("/me", auth, controller.me);
+router.get("/me", AuthGuard.verify, controller.me);
 
 module.exports = router;

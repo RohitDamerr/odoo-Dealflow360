@@ -6,12 +6,13 @@ const compression = require("compression");
 const cookieParser = require("cookie-parser");
 const rateLimit = require("express-rate-limit");
 
-const errorHandler = require("./middleware/error.middleware");
+const ErrorHandler = require("./middleware/error.middleware");
 const ApiError = require("./utils/ApiError");
 
 const healthRoutes = require("./modules/health/health.routes");
 const authRoutes = require("./modules/auth/auth.routes");
 const usersRoutes = require("./modules/users/users.routes");
+const rbacCheckRoutes = require("./modules/rbac-check/rbac-check.routes");
 
 const app = express();
 
@@ -28,9 +29,10 @@ const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, standardHeade
 app.use("/api/health", healthRoutes);
 app.use("/api/auth", authLimiter, authRoutes);
 app.use("/api/users", usersRoutes);
+app.use("/api/rbac-check", rbacCheckRoutes);
 
 app.use((req, res, next) => next(new ApiError(404, `Route not found: ${req.method} ${req.originalUrl}`)));
 
-app.use(errorHandler); // must be last
+app.use(ErrorHandler.handle); // must be last
 
 module.exports = app;
