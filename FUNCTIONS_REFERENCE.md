@@ -12,7 +12,9 @@ one line each. Folder order: `config/` → `middleware/` → `models/` → `modu
 Single source of truth for numbers jo pehle 2+ jagah alag-alag hardcoded the
 (auth token TTL, pagination defaults, rate limits). Sirf constants export
 karta hai, koi function nahi:
-- `AUTH_TOKEN_TTL_DAYS` / `AUTH_TOKEN_TTL_MS` / `AUTH_TOKEN_TTL_JWT` — login session kitne din chalega (JWT expiry + cookie maxAge dono isi se derive hote hain)
+- `ACCESS_TOKEN_TTL_MINUTES` / `ACCESS_TOKEN_TTL_MS` / `ACCESS_TOKEN_TTL_JWT` — access-token JWT ki expiry (15 min) — koi cookie nahi hai, sirf response body
+- `REFRESH_TOKEN_TTL_DAYS` / `REFRESH_TOKEN_TTL_MS` — refresh token (DB-backed, `models/RefreshToken.js`) ki expiry (7 din) — dono apne aap expire ho jaate hain (JWT ka `exp`, refresh token row ka `expiresAt`), koi cleanup job nahi chahiye
+- `BCRYPT_SALT_ROUNDS` — bcrypt ka cost factor (10), `models/User.js` ke `hashPassword()` mein use hota hai — pehle wahan hi hardcoded tha, ab yahan centralized
 - `DEFAULT_PAGE_SIZE` / `MAX_PAGE_SIZE` — pagination defaults, har list endpoint isi ko use karta hai
 - `AUTH_RATE_LIMIT_WINDOW_MS` / `AUTH_RATE_LIMIT_MAX` — login/signup pe brute-force limit
 - `API_RATE_LIMIT_WINDOW_MS` / `API_RATE_LIMIT_MAX` — baaki poori API pe generous backstop limit
@@ -21,9 +23,21 @@ karta hai, koi function nahi:
 - `connectDB()` — server start hote hi Prisma ko Postgres se connect karta hai, connect hone pe log print karta hai
 
 ### `config/permissions.js`
-RBAC ka single source of truth — koi function nahi, sirf ek object jo har
-`"module:action"` permission-key ko allowed roles ke array se map karta hai
-(e.g. `"products:write": ["admin"]`). `role.middleware.js` isi ko read karta hai.
+RBAC ka single source of truth — sirf ek object jo har `"module:action"`
+permission-key ko allowed roles ke array se map karta hai (e.g. `"products:write":
+["admin"]`). `role.middleware.js` isi ko read karta hai.
+- `ROLE_HIERARCHY` — explicit seniority ordering (`admin > sales_manager >
+  sales_rep > finance_ops > customer_portal`), Prisma enum ki declaration order
+  se alag aur unrelated. **Route-gating isse use nahi karta** — RBAC.md ka
+  design jaan-boojhkar flat hai (upar wale array-based `can()` checks), kyuki
+  har role ke actual permissions **kism mein alag** hain, sirf degree mein nahi
+  (ek sales_manager ko sales_rep-only routes senior hone ki wajah se nahi mil
+  jaate). Ye ordering sirf documented reference/metadata hai — abhi kahin
+  consume nahi hoti.
+- `roleRank(role)` — `ROLE_HIERARCHY` mein role ka index deta hai (helper, abhi
+  kahin call nahi hota, future "kya ye role X se senior hai" check ke liye available hai)
+- **Poora role→capability matrix ek baar rebuild kiya gaya** (patch nahi) — do dead permission keys hataye: `billing:read`/`billing:write` aur `subscription-plans:config`, jinhe koi route reference hi nahi karta tha (Billing/Subscriptions module abhi tak bana hi nahi hai — dekho `BACKEND_OVERVIEW.md`). `dashboard:read` mein `sales_rep` add kiya gaya (PS: "read own reports") — `dashboard.controller.js` sales_rep ke liye `repId` ko force apne hi id pe scope kar deta hai, chahe query mein kuch bhi bheja ho, taaki koi rep dusre rep ke reports na dekh paaye
+- **Admin ke liye ek literal "wildcard bypass" jaan-boojhkar NAHI banaya** (e.g. `if (role === "admin") return next()` `role.middleware.js` mein) — kyunki `portal:own` sirf `customer_portal` ke liye hai, aur admin ke paas `customerId` hota hi nahi; ek blanket bypass admin ko `/portal/*` routes mein ghusa deta (jahan `CustomerScopeGuard.apply` `req.user.customerId` ko `undefined` set kar deta, jo Prisma mein "is field pe filter hi mat karo" jaisa treat hota — sab customers ka data leak ho sakta tha). Admin ki "wildcard" capability isliye har real (non-portal) permission array mein explicitly `"admin"` likh ke hi satisfy ki gayi hai, code-level bypass se nahi
 
 ### `config/prisma.js`
 - Poore process ke liye ek hi shared `PrismaClient` instance banata hai aur export karta hai (har request pe naya client banane se connection pool exhaust ho jaata)
@@ -34,11 +48,12 @@ RBAC ka single source of truth — koi function nahi, sirf ek object jo har
 
 ### `middleware/auth.middleware.js`
 "Ye user kaun hai" verify karta hai (RBAC nahi karta, wo alag file mein hai).
-- `AuthGuard.verify` — cookie ya `Authorization` header se JWT nikaal ke verify karta hai, valid ho toh `req.user = {id, role, customerId?}` set karta hai; token missing/invalid ho toh 401 throw karta hai
+- `AuthGuard.verify` — `Authorization: Bearer <token>` header se JWT nikaal ke verify karta hai (koi cookie fallback nahi — pure Bearer auth), valid ho toh `req.user = {id, role, customerId?}` set karta hai; token missing/invalid ho toh 401 throw karta hai
 
 ### `middleware/error.middleware.js`
 Poori app ka ek hi central error handler (app.js mein sabse last mounted).
-- `ErrorHandler.handle(err, req, res, next)` — har error (validation/RBAC/business/unexpected) ko ek consistent `{success:false, message, errors}` JSON response mein badalta hai; production mein stack trace log nahi karta
+- `ErrorHandler.handle(err, req, res, next)` — har error (validation/RBAC/business/unexpected) ko ek consistent `{success:false, errorCode, message, errors}` JSON response mein badalta hai; production mein stack trace log nahi karta
+- `DEFAULT_ERROR_CODES` — statusCode → generic errorCode fallback map (400→`VALIDATION_ERROR`, 401→`UNAUTHENTICATED`, 403→`FORBIDDEN`, 404→`NOT_FOUND`, 409→`CONFLICT`, 500→`INTERNAL_ERROR`), tabhi use hota hai jab thrown `ApiError` khud ek zyada specific `code` na de (e.g. `"REFRESH_TOKEN_INVALID"`, `"EMAIL_TAKEN"` — auth.service.js mein dekho)
 
 ### `middleware/rateLimit.middleware.js`
 - `RateLimiter.api` — poori `/api/*` (health chhod ke) pe generous limiter (300 req / 15 min per IP)
@@ -80,19 +95,56 @@ Ek row per approval **step** (poori quotation ke liye ek nahi) — "high" risk q
 - `ApprovalRequest.LEVELS` / `ApprovalRequest.Level`, `ApprovalRequest.STATUSES` / `ApprovalRequest.Status` — Prisma enums se derive
 
 ### `models/AuditLog.js`
-- `AuditLog.write({entityType, entityId, action, actorId, reason}, client?)` — ek audit-trail row insert karta hai (kaun, kya entity, kya action, kyun) — abhi write-only hai, koi read/list endpoint nahi. `client` optional param — transaction ke andar se call ho toh `tx` pass hota hai, taaki write baaki transaction ke saath atomically commit/rollback ho
+- `AuditLog.write({entityType, entityId, action, actorId, reason}, client?)` — ek audit-trail row insert karta hai (kaun, kya entity, kya action, kyun); `client` optional param — transaction ke andar se `tx` pass hota hai
+- `AuditLog._where({entityType, entityId})` — internal helper
+- `AuditLog.list({skip, take, entityType, entityId})` — **read side** (ab bana hua hai) — ek entity ka poora trail, ya global feed
+- `AuditLog.count({entityType, entityId})` — total count, list ke saath
 
 ### `models/Customer.js`
 - `CustomerEntity` (constructor) — ek raw Prisma customer row ko object mein wrap karta hai
 - `Customer.create({name, email, tier})` — naya customer banata hai
 - `Customer.findById(id)` — id se customer dhoondhta hai
 - `Customer.findByEmail(email)` — email se customer dhoondhta hai (portal-auth lookup ke liye)
+- `Customer._where({q})` — internal helper: name/email search filter
+- `Customer.list({skip, take, q})` — paginated, searchable customer list
+- `Customer.count({q})` — total count, list ke saath
+- `Customer.update(id, data)` — customer fields (tier waghera) update karta hai
+- `Customer.hasPortalUser(id)` — check karta hai ki is customer ke liye pehle se `customer_portal` User bana hua hai ya nahi (invite-idempotency ke liye)
 - `Customer.TIERS` / `Customer.Tier` — Prisma ke `CustomerTier` enum se derive kiye gaye — hand-typed array nahi
+
+### `models/DealHealthAlert.js`
+- `DealHealthAlert.create({quotationId, type, detail})` — naya alert banata hai
+- `DealHealthAlert.findOpenFor(quotationId, type)` — de-dup check: is quotation ka isi type ka koi already-open (non-resolved) alert hai kya
+- `DealHealthAlert._where({status})` — internal helper
+- `DealHealthAlert.list({skip, take, status})` — paginated alerts (quotation ke customerName/repId/status ke saath)
+- `DealHealthAlert.count({status})` — total count, list ke saath
+- `DealHealthAlert.updateStatus(id, status)` — nudge/escalate/resolve transitions
+- `DealHealthAlert.TYPES` / `.Type`, `.STATUSES` / `.Status` — Prisma enums se derive
 
 ### `models/DiscountConfig.js`
 Singleton config (tier + category discount ceilings), in-process cached.
 - `DiscountConfig.get()` — cached config return karta hai; na ho toh empty default bana deta hai
 - `DiscountConfig.save({tierCeilings, categoryCeilings})` — naya config DB mein upsert karta hai aur cache update karta hai
+
+### `models/FulfillmentSplit.js`
+Ek row per (quotation line, warehouse) allocation — embedded nahi (Postgres mein embedding hoti hi nahi), normal FK'd table, aur `DATA_LAYER.md`'s rule ke hisaab se bhi sahi hai kyunki ye cross-order query hoti hai (warehouse ke hisaab se "orders awaiting fulfillment").
+- `FulfillmentSplit.create({quotationId, quotationLineId, warehouseId, qty, shipmentCost, status}, client?)` — ek allocation row banata hai (`warehouseId=null` matlab backorder)
+- `FulfillmentSplit.findByQuotationId(quotationId)` — ek order ka poora split detail (warehouse + product names ke saath)
+- `FulfillmentSplit._where({status, warehouseId, repId})` — internal helper; `repId` ek nested `{quotation: {repId}}` filter hai (FulfillmentSplit ka apna repId column nahi hai, sirf quotationId FK) — sirf sales_rep caller ke liye controller isse populate karta hai, "apni hi quotations ka fulfillment dekh sakta hai" enforce karne ke liye
+- `FulfillmentSplit.list({skip, take, status, warehouseId, repId})` — paginated raw split rows, filterable
+- `FulfillmentSplit.count({status, warehouseId, repId})` — total count, list ke saath
+- `FulfillmentSplit.STATUSES` / `FulfillmentSplit.Status` — Prisma ke `FulfillmentStatus` enum se derive
+
+### `models/MagicLinkToken.js`
+Single-use, 15-min portal login link (AUTH.md §3). Raw token kabhi store nahi hota, sirf uska sha256 hash.
+- `MagicLinkToken.issue(customerId)` — naya token banata hai (DB mein hash store), raw token return karta hai (link banane ke liye)
+- `MagicLinkToken.consume(rawToken)` — token verify karta hai; valid/unused/non-expired ho toh usi call mein `used=true` mark kar deta hai (single-use guaranteed) aur record return karta hai, warna `null`
+
+### `models/NegotiationMessage.js`
+Ek quotation ka poora negotiation thread — ordered, kabhi standalone query nahi hoti.
+- `NegotiationMessage.create({quotationId, quotationLineId, type, comment, counterDiscountPercent}, client?)` — ek message/counter-offer row banata hai
+- `NegotiationMessage.findByQuotationId(quotationId)` — poora thread, createdAt order mein
+- `NegotiationMessage.TYPES` / `.Type` — Prisma ke `NegotiationMessageType` enum se derive
 
 ### `models/PriceList.js`
 - `PriceList.upsert({productId, tier, currency, adjustmentType, adjustmentValue})` — same (product,tier,currency) dobara save karo toh update, nahi toh create
@@ -127,16 +179,49 @@ Singleton config (tier + category discount ceilings), in-process cached.
 
 Har mutating method ab optional `client` param leta hai (default shared `prisma`) — jab `prisma.$transaction(async (tx) => ...)` ke andar se call ho, caller `tx` pass karta hai taaki write baaki transaction ke saath atomically commit/rollback ho.
 
+### `models/RefreshToken.js`
+Long-lived credential jo password ke bina naya access token deta hai — rotated hota hai har use pe (purana revoke, naya issue), taaki ek leak-ho-chuka token replay na ho sake ek legitimate refresh ke baad. Reuse-detection (theft signal) bhi isi model ke upar bana hai — dekho `AuthService.refresh()`.
+- `RefreshToken.issue(userId)` — naya token banata hai, raw token return karta hai
+- `RefreshToken.findByRawToken(rawToken)` — revoked/expiresAt pe **filter nahi karta jaan-boojhkar** — caller (`AuthService.refresh`) ko "kabhi exist hi nahi kiya" vs "already revoked (reuse — theft signal)" vs "expired" teeno alag-alag distinguish karna hota hai, jo ek hi filtered query se possible nahi
+- `RefreshToken.revoke(id)` — ek specific row **soft-revoke** karta hai (`revoked: true`) — sirf rotation ke waqt use hota hai
+- `RefreshToken.revokeByRawToken(rawToken)` — logout ke waqt use hota hai; ye row ko **delete karta hai** (soft-revoke nahi) — jaan-boojhkar alag rakha hai `revoke()` se: agar ye bhi `revoked:true` set karta, toh logout ke baad wahi (stale) token dobara try karna aur genuine rotation-reuse (theft) identical dikhte, aur ek innocent user ka apna hi logout kisi aur device ki active session ko galat-se nuke kar deta. Delete karne se logged-out token dobara aane pe seedha "not found" milta hai — plain 401, koi theft-alarm nahi
+- `RefreshToken.revokeAllForUser(userId)` — theft-detection response: ek **revoked** token dobara present ho (rotation ke baad wala — logout wala nahi, wo delete hota hai) toh is user ke saare active refresh tokens ek saath revoke kar deta hai, taaki thief ka session bhi turant mar jaaye
+
+### `models/StockItem.js`
+Ek row per (warehouse, product) — live quantity + kitna already reserved hai (available = quantityOnHand - reserved). DB level pe ek `CHECK` constraint bhi hai (`reserved <= quantityOnHand`) jo application code galti kare toh bhi oversell rokta hai.
+- `StockItem.upsert({warehouseId, productId, quantityOnHand})` — same (warehouse,product) dobara save karo toh update, nahi toh create
+- `StockItem._where({warehouseId, productId})` — internal helper
+- `StockItem.list({skip, take, warehouseId, productId})` — paginated stock rows (warehouse+product names ke saath)
+- `StockItem.count({warehouseId, productId})` — total count, list ke saath
+- `StockItem.findForProductByCost(productId)` — ek product ke liye har warehouse ka stock, **cheapest-shipping warehouse pehle** (sorted by `warehouse.shippingCostWeight`) — split algorithm ko exactly isi order mein chahiye
+- `StockItem.reserve(id, qty, client?)` — atomic increment (`reserved: {increment: qty}`) — DB CHECK constraint isse backstop karta hai
+
+### `models/UpsellRule.js`
+Admin-configured product pairing (source → suggested).
+- `UpsellRule.create({sourceProductId, suggestedProductId, coPurchaseWeight, promoted, minMarginThreshold})` — nayi pairing banata hai
+- `UpsellRule.list({skip, take, sourceProductId})` — paginated pairings (suggested product ki detail ke saath)
+- `UpsellRule.count({sourceProductId})` — total count, list ke saath
+- `UpsellRule.delete(id)` — ek pairing hata deta hai
+- `UpsellRule.findForSourceProducts(sourceProductIds)` — cart ke products se match hone waali saari rules, **promoted-first phir co-purchase-weight-desc** order mein — `upsell.service.js` isi order pe depend karta hai
+
 ### `models/User.js`
 - `UserEntity.comparePassword(plainPassword)` — instance method, given password ko stored hash se compare karta hai (portal users ke liye jinke paas hash hi nahi, hamesha `false`)
-- `UserEntity.toJSON()` — `res.json()` automatically isko call karta hai, `passwordHash` field response se hata deta hai
-- `User.hashPassword(plainPassword)` — bcrypt se password hash banata hai
+- `UserEntity.toJSON()` — `res.json()` automatically isko call karta hai; `passwordHash` **hamesha** hata deta hai, aur `customerId` bhi hata deta hai **jab tak role `customer_portal` na ho** — customerId sirf portal account ke liye meaningful hai (kis customer se linked hai), baaki roles pe hamesha `null` hi hota, so bas noise tha
+- `User.hashPassword(plainPassword)` — bcrypt (bcryptjs) se password hash banata hai, cost factor `config/constants.js`'s `BCRYPT_SALT_ROUNDS` se aata hai (10) — pehle `User.js` mein hi hardcoded tha, ab centralized. Role hash ke andar **encode nahi hota** — bcrypt ek one-way hash hai, output se input ka koi hissa bhi wapas nikaalna cryptographically possible nahi (yahi toh point hai hashing ka); role hamesha ek alag, plain DB column rehta hai, jo hi RBAC ke liye actual source of truth hai
 - `User.findByEmail(email)` — login/signup lookup
 - `User.findById(id)` — id se user dhoondhta hai
 - `User.create({name, email, role, passwordHash, customerId})` — naya user banata hai (kisi bhi role ka)
-- `User.list({skip, take})` — paginated user list (passwordHash column select hi nahi hota)
+- `User.list({skip, take})` — paginated user list (passwordHash column select hi nahi hota); raw Prisma rows hain (UserEntity instances nahi), isliye `customerId` yahan bhi manually filter hota hai — non-`customer_portal` rows se hata diya jaata hai, same rule jo `toJSON()` follow karta hai
 - `User.count()` — total user count
+- `User.countByRole(role)` — sirf ek role ka count (bootstrap-admin flow ke liye — "koi admin exist karta hai kya" check)
 - `User.ROLES` / `User.Role` — Prisma ke `Role` enum se derive
+
+### `models/Warehouse.js`
+- `Warehouse.create({name, shippingCostWeight})` — naya warehouse banata hai
+- `Warehouse.findById(id)` — id se warehouse dhoondhta hai
+- `Warehouse.list()` — sab active warehouses (chhota, bounded, admin-managed collection — poora fetch hota hai, pagination nahi)
+- `Warehouse.update(id, data)` — warehouse fields update karta hai
+- `Warehouse.deactivate(id)` — soft-delete (`isActive=false`)
 
 ---
 
@@ -162,28 +247,120 @@ decide karta hai, usi pe hook karta hai.
 
 ---
 
+## modules/audit-log/
+
+Read side of `audit_logs` — sirf list/filter, koi write nahi (writes har jagah se `AuditLog.write()` seedhe hote hain).
+
+### `modules/audit-log/audit-log.controller.js`
+- `AuditLogController.list` — paginated audit trail, `entityType`/`entityId` se filter kar sakte ho
+
+### `modules/audit-log/audit-log.routes.js`
+- `GET /` — `audit-log:read` (admin/sales_manager/finance_ops) ke peeche
+
+### `modules/audit-log/audit-log.validation.js`
+- `listAuditLogQuerySchema` — list filters whitelist karta hai
+
+---
+
 ## modules/auth/
 
-Internal login/signup (portal magic-link abhi tak nahi bana).
+Internal login/signup + customer portal magic-link (dono ab bane hue hain).
 
 ### `modules/auth/auth.controller.js`
-HTTP-only layer — cookie set karna, response bhejna; saara business logic `auth.service.js` mein hai.
-- `AuthController.signup` — service se signup karwa ke JWT cookie set karta hai, 201 response
-- `AuthController.login` — service se login karwa ke JWT cookie set karta hai
-- `AuthController.logout` — cookie clear kar deta hai
-- `AuthController.me` — `req.user` (JWT payload) wapas bhej deta hai
+HTTP-only layer, response bhejna; saara business logic services mein hai. **Pure JWT/Bearer auth — koi cookie kahin nahi hai**, client khud `accessToken`/`refreshToken` store karta hai aur `Authorization: Bearer <accessToken>` bhejta hai. Har success response mein ab ek human-readable `message` bhi hota hai (e.g. `"Login successful."`) — sirf yaad rakhne ke liye ki kya hua, `data` shape khud nahi badla.
+- `AuthController.signup` — service se signup karwa ke `{accessToken, refreshToken, user}` deta hai (201) — **open/unauthenticated, `role` client ka real choice hai** (koi bhi internal password-based role, `admin` samet — dekho `auth.validation.js`'s `signupSchema`)
+- `AuthController.register` — admin-only; kisi bhi internal role ka user banata hai, same shape (200) — signup ab yahi kar sakta hai bina auth ke bhi, isliye ye endpoint ab **largely redundant** hai (sirf isliye rakha hai ki admin ka apna access-token change nahi hota, aur naye account se turant login karne ka ek explicit-admin-action wala tareeka available rahe)
+- `AuthController.login` — response mein sirf `{accessToken, refreshToken}` — koi `user` object hi nahi. Caller ko apne hi credentials ka role already pata hai; UI ke liye chahiye ho toh `GET /me` alag se call karo
+- `AuthController.bootstrapAdmin` — poore deployment mein **sirf ek baar** kaam karta hai (pehla admin banane ke liye)
+- `AuthController.refresh` — refresh token se naya access+refresh pair issue karta hai, login jaisa hi shape (`{accessToken, refreshToken}`, koi `user` nahi)
+- `AuthController.logout` — agar client `refreshToken` bheje toh usse revoke kar deta hai (access token stateless hai, khud hi 15 min mein expire ho jaata — server pe clear karne ko kuch nahi hai)
+- `AuthController.me` — `req.user.id` se **fresh DB lookup** karta hai (JWT ke stale claims trust nahi karta), pura safe user object deta hai (`passwordHash` kabhi nahi — `UserEntity.toJSON()` automatically hata deta hai)
+- `AuthController.requestPortalLink` — magic link request karta hai; response **hamesha same generic message** deta hai chahe email exist kare ya na kare (no enumeration) — link sirf demo ke liye response mein aata hai (real email delivery nahi hai)
+- `AuthController.verifyPortalLink` — link verify karke `{accessToken, refreshToken, user}` deta hai
 
 ### `modules/auth/auth.routes.js`
-- Routes wire karta hai: `POST /signup`, `POST /login` (dono body-validated), `POST /logout`, `GET /me` (auth-guarded) — koi function nahi, sirf route definitions
+- `POST /signup`, `POST /login`, `POST /logout`, `GET /me`, `POST /refresh`, `POST /register`, `POST /bootstrap-admin`, `POST /portal/request-link`, `GET /portal/verify` — sab `RateLimiter.auth` (app.js mein router-level pe) ke peeche
+- `POST /register` — `AuthGuard.verify` + `PermissionGuard.can("users:manage")` ke peeche (admin-only, `POST /users` jaisi hi permission) — `signup` se fark ye hai ki yahan `role` ek real, required choice hai (koi bhi internal password-based role), aur response mein turant token pair milta hai (`POST /users` sirf account banata hai, login nahi karwata)
+- `bootstrap-admin` aur `refresh` dono ke aage `AuthGuard` nahi hai — `bootstrap-admin` isliye ki koi admin abhi exist hi nahi karta; `refresh` isliye ki iska poora point hi ek **expired** access token renew karna hai (agar valid token maangte toh circular ho jaata) — security boundary yahan `AuthGuard` nahi, refresh token ki apni validity check hai
 
 ### `modules/auth/auth.service.js`
-- `AuthService.issueToken(user)` — JWT payload banata hai (`id, role, customerId?`), sign karta hai, safe user object return karta hai
-- `AuthService.signup({name, email, password})` — email duplicate check, password hash, **hamesha `sales_rep` role** se user banata hai (koi aur role self-signup se nahi ban sakta)
-- `AuthService.login({email, password})` — email se user dhoondh ke password compare karta hai; dono generic "Invalid email or password" error dete hain (user-enumeration na ho)
+- `AuthService.issueAccessToken(user)` — sirf JWT banata hai (`id, role, customerId?`, 15 min expiry — `ACCESS_TOKEN_TTL_JWT`), internal helper
+- `AuthService.issueTokenPair(user)` — access token + DB-backed refresh token (`RefreshToken.issue`, 7 din expiry) dono issue karta hai, `{accessToken, refreshToken, user}` return karta hai — **har** successful auth path (signup/register/login/bootstrap/magic-link) isi ek function se guzarta hai. JWT payload mein role **hamesha** hota hai (RBAC isi se check hota hai) chahe response body kuch bhi dikhaye — sirf `login()` apna khud ka `user` field discard kar deta hai return karne se pehle (neeche dekho)
+- `AuthService.signup({name, email, password, role})` — email duplicate check, password hash, `role` client ka diya hua use karta hai (`customer_portal` ke alawa sab 4 roles allowed — validation layer pe enforce hota hai). **Jaan-boojhkar koi gate nahi hai** — koi bhi is endpoint ko unauthenticated hit karke `admin` samet koi bhi role ka account bana sakta hai; ye ek explicit product decision hai, teen baar confirm karne ke baad (privilege-escalation tradeoff accepted hai is scope ke liye)
+- `AuthService.register({name, email, password, role})` — admin-only (route-gated); ab `signup` jaisa hi kaam karta hai, bas admin-authenticated — `POST /users` ke ulat turant token pair issue karta hai, isi wajah se alag endpoint ke roop mein rakha hai
+- `AuthService.login({email, password, role})` — password verify karta hai; `role` diya ho toh **password verify hone ke BAAD** account ke actual role se match check karta hai (client kabhi role decide nahi karta, sirf sanity-check karta hai) — dono generic "Invalid email or password" error dete hain agar credentials galat hon (user-enumeration na ho); `issueTokenPair()` se `user` field nikaal ke sirf `{accessToken, refreshToken}` return karta hai
+- `AuthService.bootstrapAdmin({name, email, password})` — check karta hai "koi admin exist karta hai kya" (`User.countByRole`) — agar haan, `403`; agar nahi, admin bana deta hai. **Ab redundant hai** (open `signup` `role:"admin"` se bhi admin bana sakta hai, kabhi bhi) — is endpoint ka original purpose ("pehla admin banane ka ek-hi-baar-wala safe tareeka") signup khud open hone ke baad khatam ho gaya, par existing behavior tod'ne se bachne ke liye hataya nahi hai
+- `AuthService.refresh(rawRefreshToken)` — `RefreshToken.findByRawToken()` se record uthata hai (filter kiye bina), phir teen cases handle karta hai: **not found** → generic 401; **`revoked:true`** (matlab ek already-rotated token dobara present ho raha hai — reuse/theft signal) → `RefreshToken.revokeAllForUser()` call karke is user ke saare refresh tokens revoke kar deta hai, phir 401; **expired** → generic 401. Sab teeno paas ho jaayein tabhi rotation (revoke + naya issue) hota hai. Verified: rotated-purana-token dobara bhejne pe theft-response mila, uske baad naya token bhi invalid ho gaya (poora family revoke), jabki sirf logout-wala token dobara bhejne pe generic 401 mila (theft-alarm NAHI — `revokeByRawToken` delete karta hai, revoke nahi, isliye ye do cases confuse nahi hote)
+
+### `modules/auth/portal-auth.service.js`
+`auth.service.js` ki duplicate nahi — ek chhota companion, sirf "magic link se prove karo ki tum ho" ka logic, phir wahi `issueTokenPair()` reuse karta hai.
+- `PortalAuthService.requestLink(email)` — customer dhoondhta hai (na mile toh `null`, taaki caller identical response de sake). Agar customer mile par uska koi linked `customer_portal` User na ho, **yahin lazily create kar deta hai** (`CustomersController.invitePortal` jaisa hi idempotent create-if-missing pattern) — matlab admin ka `POST /customers/{id}/portal-invite` chalana zaroori nahi, customer khud apna email de ke seedha yahi se apna portal account activate kar sakta hai. `customerId` client se kabhi accept nahi hota — hamesha matched `Customer` record se hi server-side resolve hota hai. Phir `MagicLinkToken.issue()` se raw token leta hai, link banata hai
+- `PortalAuthService.verifyLink(rawToken)` — `MagicLinkToken.consume()` se token verify karta hai, linked `customer_portal` User dhoondhta hai (`requestLink` already guarantee kar chuka hota hai ki ye exist karta hai — 404 branch ab sirf ek defensive fallback hai, normal path nahi), `issueTokenPair()` call karta hai
 
 ### `modules/auth/auth.validation.js`
-- `signupSchema` — name/email/password validate karta hai (koi role field accept nahi karta — matches signup ka locked-to-sales_rep design)
-- `loginSchema` — email/password validate karta hai
+- `signupSchema` — name/email/password validate karta hai; `role` field accept karta hai lekin sirf `sales_rep` value allowed hai (koi aur value 400)
+- `registerSchema` — name/email/password/`role` sab required; `role` yahan `customer_portal` ke alawa baaki 4 roles mein se koi bhi ho sakta hai (`INTERNAL_PASSWORD_ROLES = User.ROLES.filter(r => r !== customer_portal)`) — `customer_portal` isliye excluded hai kyuki uska na password hota hai (magic link only), na hi ye endpoint `customerId` accept karta hai
+- `loginSchema` — email/password + optional `role` (sanity-check, trust nahi) validate karta hai
+- `bootstrapAdminSchema` — same shape signup jaisa (yahan bhi role field nahi hai — role hamesha `admin` service decide karta hai)
+- `refreshSchema` — refreshToken (hex string) validate karta hai
+- `logoutSchema` — refreshToken **optional** validate karta hai (client ke paas na ho toh bhi logout kaam karta hai)
+- `requestPortalLinkSchema` — email validate karta hai
+- `verifyPortalLinkQuerySchema` — token (hex string) validate karta hai
+
+---
+
+## modules/customers/
+
+Admin: customers CRUD + portal-invite (`customer_portal` User provision karna).
+
+### `modules/customers/customers.controller.js`
+- `CustomersController.create` — naya customer banata hai
+- `CustomersController.list` — paginated, searchable customer list
+- `CustomersController.getOne` — ek customer ka detail
+- `CustomersController.update` — customer fields (tier waghera) update karta hai
+- `CustomersController.invitePortal` — idempotent: agar `customer_portal` User pehle se nahi hai toh banata hai, phir turant pehla magic link bhi issue kar deta hai
+
+### `modules/customers/customers.routes.js`
+- Write routes `customers:write` (admin), read routes `customers:read` (admin/sales_rep/sales_manager/finance_ops) ke peeche
+
+### `modules/customers/customers.validation.js`
+- `createCustomerSchema` / `updateCustomerSchema` — name/email/tier validate karta hai
+- `listCustomersQuerySchema` — list filters whitelist karta hai
+
+---
+
+## modules/dashboard/
+
+Aggregate sales metrics + PDF/Excel export.
+
+### `modules/dashboard/dashboard.controller.js`
+- `reportScope(user, query)` — module-level helper (class ke bahar): `user.role === "sales_rep"` ho toh query mein jo bhi `repId` ho usse **override** karke apna khud ka `user.id` force kar deta hai (PS: "read own reports") — koi aur role touch nahi hota, unka jo bhi filter ho (ya koi na ho, all-scope) wahi rehta hai
+- `DashboardController.reports` — `ReportingService.getSummary(reportScope(req.user, req.validatedQuery))` ka JSON response
+- `DashboardController.exportPdf` — same summary (scoped), `pdfkit` se PDF stream mein likh ke bhej deta hai
+- `DashboardController.exportXlsx` — same summary (scoped), `exceljs` se ek worksheet bana ke bhej deta hai
+
+### `modules/dashboard/dashboard.routes.js`
+- `GET /reports`, `GET /reports/export.pdf`, `GET /reports/export.xlsx` — sab `dashboard:read` (admin/sales_manager/finance_ops/**sales_rep**) ke peeche — sales_rep ke liye data-scope layer (`reportScope`) forces own-only
+
+### `modules/dashboard/dashboard.validation.js`
+- `reportsQuerySchema` — periodDays/repId/status/productId filters whitelist karta hai
+
+---
+
+## modules/deal-health/
+
+Stalled-deal + discount-anomaly detection (query-driven, koi cron nahi — manually `/scan` trigger karna hota hai).
+
+### `modules/deal-health/deal-health.controller.js`
+- `DealHealthController.scan` — `DealHealthService.scanAll()` call karta hai
+- `DealHealthController.list` — paginated alerts, status se filter
+- `DealHealthController.nudge` / `.escalate` / `.resolve` — alert status transitions
+
+### `modules/deal-health/deal-health.routes.js`
+- `POST /scan`, action routes (`nudge`/`escalate`/`resolve`) — `deal-health:act`; `GET /alerts` — `deal-health:read`
+
+### `modules/deal-health/deal-health.validation.js`
+- `listAlertsQuerySchema` — list filters whitelist karta hai
 
 ---
 
@@ -204,10 +381,52 @@ Admin config screen — tier ceilings + category ceilings + approval-escalation 
 
 ---
 
+## modules/fulfillment/
+
+Warehouse split — approved quotation ke one-time lines ko warehouses ke beech
+split karna (`fulfillmentSplit.service.js` ka thin HTTP wrapper).
+
+### `modules/fulfillment/fulfillment.controller.js`
+- `FulfillmentController._loadQuotation(id, user)` — internal helper, quotation dhoondhta hai ya 404; **sales_rep ke liye ownership check bhi karta hai** (`quotation.repId !== user.id` ho toh 403) — PS: "read fulfillment status for own quotations (read-only)". Har read route (`suggestion`/`accept`/`override`/`detail`) isi ek helper se guzarta hai, taaki koi route ye check missed na kare
+- `FulfillmentController.suggestion` — `FulfillmentSplitService.suggest()` call karta hai, koi DB write nahi (preview)
+- `FulfillmentController.accept` — suggestion ko as-is persist karta hai (stock reserve + split rows) — route-gate khud hi sales_rep ko exclude karta hai (`fulfillment:override` mein sales_rep nahi hai), par ownership check bhi defense-in-depth ke liye lagi hai
+- `FulfillmentController.override` — rep-provided manual allocation persist karta hai
+- `FulfillmentController.detail` — ek quotation ka poora persisted split detail, ownership-checked
+- `FulfillmentController.list` — paginated raw split rows, status/warehouseId se filter; sales_rep caller ho toh `repId: req.user.id` bhi pass karta hai (`FulfillmentSplit.list`'s nested `quotation.repId` filter) — baaki sab roles unfiltered dekhte hain
+
+### `modules/fulfillment/fulfillment.routes.js`
+- `GET /:quotationId/suggestion` `GET /:quotationId` se **pehle** nahi, baad mein 2-segment path hai (`/:id/suggestion`), isliye Express mein koi collision nahi — `/discount-check` wale case se alag
+
+### `modules/fulfillment/fulfillment.validation.js`
+- `overrideSchema` — manual override ke lines+allocations validate karta hai
+- `listFulfillmentQuerySchema` — list filters (page, limit, status, warehouseId) whitelist karta hai
+
+---
+
 ## modules/health/
 
 ### `modules/health/health.routes.js`
 - `GET /` — bas `{success:true, message:"..."}` return karta hai, uptime/monitoring check ke liye (rate-limited nahi)
+
+---
+
+## modules/portal/
+
+Customer-facing negotiation screen — `customer_portal` role only, har route `CustomerScopeGuard` se `req.customerScope` ke hisaab se forcibly scoped hai.
+
+### `modules/portal/portal.controller.js`
+- `PortalController.listMyQuotations` — sirf apni quotations (paginated, status-filterable)
+- `PortalController.getMyQuotation` — ek apni quotation ka detail (dusre customer ki ho toh 404, chahe ID sahi ho)
+- `PortalController.messages` — negotiation thread
+- `PortalController.comment` / `.counterDiscount` / `.confirm` — seedhe `portalNegotiation.service.js` ke corresponding method ko call karte hain
+
+### `modules/portal/portal.routes.js`
+- Har route: `AuthGuard.verify` → `PermissionGuard.can("portal:own")` → `CustomerScopeGuard.apply` — teeno hamesha isi order mein
+
+### `modules/portal/portal.validation.js`
+- `commentSchema` — comment (+ optional line reference) validate karta hai
+- `counterDiscountSchema` — quotationLineId + naya discountPercent validate karta hai
+- `listMyQuotationsQuerySchema` — list filters whitelist karta hai
 
 ---
 
@@ -258,12 +477,16 @@ Poore project ka sabse critical module — quotation banana, blended risk score 
 - `QuotationService.replaceLines(id, lines, actor)` — sirf `draft` status mein lines replace karne deta hai, pricing dobara resolve karta hai, update+audit-log ek transaction mein
 - `QuotationService.submit(id, actor)` — blended risk score compute karta hai (`RiskScoreService` se), atomic conditional update se status save karta hai (double-submit race-proof), audit log likhta hai, **aur agar approval chahiye toh `ApprovalRoutingService.createApprovalChain()` ko isi transaction ke andar call karta hai** — quotation-update + audit-log + pehla ApprovalRequest, sab ek saath commit/rollback hote hain
 - `QuotationService.checkDiscount({productId, customerId, discountPercent})` — live per-line check, koi DB write nahi — builder mein typing ke waqt turant badge dikhane ke liye
+- `QuotationService.getMessages(id, actor)` / `.postMessage(id, actor, {quotationLineId, comment})` — PS: "Sales Rep responds to customer negotiation requests" — isi `NegotiationMessage` thread ka **internal side** hai, portal customer wahi thread `portalNegotiation.service.js` se likhta hai — ek hi thread, do writers
 
 ### `modules/quotations/quotations.controller.js`
 - `QuotationsController.create` / `list` / `getOne` / `replaceLines` / `submit` / `checkDiscount` — sab seedhe `quotation.service.js` ke corresponding method ko call karke HTTP response banate hain (koi business logic yahan nahi)
+- `QuotationsController.upsellSuggestions` — quotation ki lines se distinct product ids nikaalta hai, `UpsellService.suggest()` ko deta hai
+- `QuotationsController.messages` / `.postMessage` — negotiation thread padhna/likhna (rep ka side)
 
 ### `modules/quotations/quotations.routes.js`
 - Routes wire karta hai — `GET /discount-check` jaan-boojhkar `GET /:id` se **pehle** mounted hai (warna Express `discount-check` ko ek `:id` samajh leta)
+- `GET /:id/messages` / `POST /:id/messages` — dono `quotations:read`/`quotations:create` ke peeche (jo already sales_rep ko allow karte hain)
 
 ### `modules/quotations/quotations.validation.js`
 - `lineSchema` — ek quotation line ke fields validate karta hai (`unitPrice` client se accept hi nahi hota — server khud resolve karta hai)
@@ -271,17 +494,25 @@ Poore project ka sabse critical module — quotation banana, blended risk score 
 - `replaceLinesSchema` — sirf lines array (quotation id URL param se aata hai)
 - `listQuotationsQuerySchema` — list filters (page, limit, status) whitelist karta hai
 - `discountCheckQuerySchema` — live-check ke query params validate karta hai
+- `postMessageSchema` — comment (+ optional line reference) validate karta hai, portal ke `commentSchema` jaisa hi shape
 
 ---
 
-## modules/rbac-check/
+## modules/upsell-rules/
 
-### `modules/rbac-check/rbac-check.routes.js`
-Diagnostic-only module (real business module nahi). `approvals` module ab real
-ban chuka hai, isliye `/manager` aur `/finance` routes hata diye gaye — sirf
-`GET /portal` bacha hai, jab tak `portal` module nahi bana. Portal role/permission
-check karta hai aur `req.user` + `req.customerScope` wapas bhej deta hai. Ye
-file poori tarah delete ho jayegi jab `portal` module ban jaayega.
+Admin: product pairing config (source → suggested).
+
+### `modules/upsell-rules/upsell-rules.controller.js`
+- `UpsellRulesController.create` — nayi pairing banata hai
+- `UpsellRulesController.list` — paginated pairings
+- `UpsellRulesController.remove` — ek pairing delete karta hai
+
+### `modules/upsell-rules/upsell-rules.routes.js`
+- Sab routes `upsell-rules:config` (admin-only) ke peeche
+
+### `modules/upsell-rules/upsell-rules.validation.js`
+- `createUpsellRuleSchema` — sourceProductId/suggestedProductId/coPurchaseWeight/promoted/minMarginThreshold validate karta hai
+- `listUpsellRulesQuerySchema` — list filters whitelist karta hai
 
 ---
 
@@ -301,6 +532,28 @@ Admin: internal user management (kisi bhi role ka user banana + list karna).
 
 ---
 
+## modules/warehouses/
+
+Admin: warehouses banana/manage karna + stock levels set karna.
+
+### `modules/warehouses/warehouses.controller.js`
+- `WarehousesController.create` — naya warehouse banata hai
+- `WarehousesController.list` — sab active warehouses (chhota collection, pagination nahi)
+- `WarehousesController.update` — warehouse fields update karta hai
+- `WarehousesController.deactivate` — soft-delete
+- `WarehousesController.upsertStock` — ek (warehouse,product) ka stock level set/update karta hai
+- `WarehousesController.listStock` — paginated stock rows, `productId` se filter kar sakte ho
+
+### `modules/warehouses/warehouses.routes.js`
+- Write routes (`create`/`update`/`deactivate`/`upsertStock`) `warehouses:config` (admin-only) ke peeche, read routes `warehouses:read` (admin/sales_manager/finance_ops)
+
+### `modules/warehouses/warehouses.validation.js`
+- `createWarehouseSchema` / `updateWarehouseSchema` — name + shippingCostWeight validate karta hai
+- `upsertStockSchema` — productId + quantityOnHand validate karta hai
+- `listStockQuerySchema` — list filters whitelist karta hai
+
+---
+
 ## services/
 
 Cross-cutting business logic engines — models se upar, controllers se neeche.
@@ -315,9 +568,38 @@ Approval chain ko ek level se agle level tak advance karta hai.
 - `ApprovalRoutingService.reject(requestId, actor, reason)` — request `rejected`, quotation `rejected` — ek transaction mein
 - `ApprovalRoutingService.returnForRevision(requestId, actor, reason)` — request `returned`, quotation wapas `draft` (rep revise+resubmit kar sake) — ek transaction mein
 
+### `services/dealHealth.service.js`
+Query-driven (no cron) — `POST /api/deal-health/scan` trigger karta hai.
+- `DealHealthService.scanStalledDeals(thresholdDays)` — draft/pending_approval/sent/negotiation status waali quotations jo N din se `updatedAt` update nahi hui, unke liye alert (de-dup guard ke saath — already-open alert dobara nahi banta)
+- `DealHealthService.scanDiscountAnomalies()` — har rep ka apna historical average blended-risk-score compute karta hai (`groupBy`), jo quotation us average se `1.5x` zyada hai usko flag karta hai — **fixed global cutoff nahi, per-rep relative** (PS ka exact wording)
+- `DealHealthService.scanAll()` — dono scans parallel chalata hai
+- `DealHealthService.nudge` / `.escalate` / `.resolve` — alert status transition + audit log
+- **Deliberately skipped**: "delivery-promise slippage" — schema mein koi promised-delivery-date field hi nahi hai abhi (Billing module ka hissa hoga), isliye implement nahi kiya, bug nahi hai
+
+### `services/fulfillmentSplit.service.js`
+Ek approved quotation ke one-time lines ko warehouses ke beech split karta hai — **cheapest-shipping warehouse pehle poora bharo, phir agle pe jao** (greedy), jo shipment count minimize karta hai jaisa PS ne manga tha.
+- `FulfillmentSplitService._assertApproved(quotation)` — internal guard: quotation `approved` status mein hi fulfillment ho sakta hai
+- `FulfillmentSplitService._assertNotAlreadyFulfilled(quotationId)` — internal guard: ek quotation dobara fulfill nahi ho sakta
+- `FulfillmentSplitService._suggestForLine(productId, qtyNeeded)` — ek line ke liye greedy allocation compute karta hai; stock kam pade toh bacha hua `backorder` ban jaata hai
+- `FulfillmentSplitService.suggest(quotation)` — sirf `one_time` lines ke liye (subscription lines physically fulfill nahi hoti) poori suggestion compute karta hai — koi DB write nahi, sirf preview
+- `FulfillmentSplitService.accept(quotation, actor)` — suggestion **dobara fresh compute** karke (client-echoed value trust nahi karta) as-is persist karta hai
+- `FulfillmentSplitService.override(quotation, overrideLines, actor)` — rep-provided manual allocation persist karta hai; line qty se zyada allocate ho toh 400, shortfall khud-ba-khud backorder ban jaata hai
+- `FulfillmentSplitService._persist(...)` — stock reserve karta hai (`StockItem.reserve`) + `FulfillmentSplit` rows banata hai + audit log likhta hai, sab ek `prisma.$transaction` mein; DB ka `CHECK` constraint (`reserved <= quantityOnHand`) violate ho jaaye (concurrent oversell) toh clean `409` mein translate karta hai (verified: real Postgres error triggered aur correctly caught)
+
+### `services/portalNegotiation.service.js`
+Customer comment/counter-discount/confirm — confirm pe wahi risk-score + approval-routing logic dobara chalta hai jo `quotation.service.js`'s `submit()` use karta hai (negotiation ka re-approval "special case" nahi hai, wahi rule dobara apply hota hai).
+- `PortalNegotiationService._loadOwnNegotiableQuotation(quotationId, customerId)` — internal guard: apni quotation ho, aur status `approved`/`sent`/`negotiation` mein se ek ho
+- `PortalNegotiationService.comment(quotationId, customerId, {quotationLineId, comment})` — comment likhta hai
+- `PortalNegotiationService.counterDiscount(...)` — line ka `discountPercent` turant update karta hai + message likhta hai + quotation ko `negotiation` status mein daalta hai — sab ek transaction mein
+- `PortalNegotiationService.confirm(quotationId, customerId, actorId)` — current lines pe risk score dobara compute karta hai; threshold cross ho toh approval mein wapas jaata hai, warna `confirmed`
+
 ### `services/pricing.service.js`
 - `PricingService.resolveUnitPrice(basePrice, priceListRow)` — pricelist row ke `adjustmentType` ke hisaab se final price nikaalta hai (none/percent_off/fixed_price)
 - `PricingService.priceLines(lines, tier)` — quotation ki saari lines ke liye ek hi batch query mein products+pricelists fetch karke `Map` lookup se (linear `.find()` scan nahi) har line ka `unitPrice` resolve karta hai
+
+### `services/reporting.service.js`
+- `ReportingService._where({periodDays, repId, status, productId})` — internal helper: dashboard filters ko Prisma `where` clause mein badalta hai
+- `ReportingService.getSummary(filters)` — quotesCreated, status-wise breakdown, avg blended risk score, top-discounted-product — sab ek hi batch (`Promise.all`) mein aggregation queries se, kabhi fetch-then-reduce nahi
 
 ### `services/riskScore.service.js`
 Blended discount risk score — poore project ka sabse important business rule.
@@ -326,12 +608,16 @@ Blended discount risk score — poore project ka sabse important business rule.
 - `RiskScoreService.determineApprovalLevel(blendedRiskScore)` — score ko approval levels mein map karta hai (none/manager/manager+finance)
 - `RiskScoreService.checkLineDiscount(discountPercent, category, tier)` — live, no-DB-write single-line check
 
+### `services/upsell.service.js`
+- `UpsellService._marginPercent(product)` — `(price - cost) / price * 100`
+- `UpsellService.suggest(cartProductIds)` — cart ke products se match hone waali rules dhoondhta hai, already-in-cart aur duplicate suggestions hata deta hai, `minMarginThreshold` se kam margin waali suggestions filter kar deta hai — baaki `promoted`-first, phir `coPurchaseWeight`-desc order mein aati hain
+
 ---
 
 ## utils/
 
 ### `utils/ApiError.js`
-- `ApiError` (class, extends `Error`) — `statusCode` + optional `errors` array carry karta hai; poore app mein yahi ek error type throw hota hai
+- `ApiError` (class, extends `Error`) — `statusCode` + optional `errors` array + optional `code` (machine-readable errorCode, jab generic per-statusCode default kaafi specific na ho) carry karta hai; poore app mein yahi ek error type throw hota hai
 
 ### `utils/asyncHandler.js`
 - `asyncHandler(fn)` — async route/middleware ko wrap karta hai taaki rejected promise `next(err)` tak pahunche, har controller mein try/catch na likhna pade
@@ -349,9 +635,17 @@ Blended discount risk score — poore project ka sabse important business rule.
 
 ### `app.js`
 Express app assemble karta hai — koi business logic nahi. Middleware order:
-`helmet → cors → compression → morgan → json-parser → cookie-parser → health
-(unrated) → RateLimiter.api → sab modules ke routes → 404 handler →
-ErrorHandler.handle (sabse last)`.
+`helmet → cors (credentials:false — koi cookie hai hi nahi) → compression →
+morgan → json-parser → health + docs (unrated) → RateLimiter.api → sab modules
+ke routes → 404 handler → ErrorHandler.handle (sabse last)`.
+
+### `docs/swagger.js`
+Hand-built OpenAPI 3.0 spec — ek compact `ROUTES` table (method, path, tag, summary, auth-required) se poori spec generate karta hai. Har route ka summary-level entry hai, full per-field request/response schema nahi (wo `*.validation.js` files mein hai). `/api/docs` pe browsable.
+- `buildPaths()` — `ROUTES` array ko OpenAPI `paths` object mein badalta hai
+
+### `seed.js`
+`npm run seed` — 4 users (admin/rep/manager/finance), discount config, customer, 3 products, 1 upsell rule, 2 warehouses + stock. Idempotent — email/name se dhoondhta hai, custom hand-picked IDs nahi deta (warna real cuid-format validation se match nahi karte).
+- `findOrCreateProduct(data)` / `findOrCreateWarehouse(data)` — internal helpers, naam se dhoondhte hain (in models pe koi unique-name constraint nahi hai, sirf seed script ki apni idempotency ke liye)
 
 ### `server.js`
 - Startup script — `.env` load karta hai, `connectDB()` call karta hai, phir `app.listen(PORT)` se server start karta hai

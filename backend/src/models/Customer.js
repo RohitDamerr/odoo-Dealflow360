@@ -29,6 +29,29 @@ class Customer {
     const record = await prisma.customer.findUnique({ where: { email } });
     return record ? new CustomerEntity(record) : null;
   }
+
+  static _where({ q }) {
+    return q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { email: { contains: q, mode: "insensitive" } }] } : {};
+  }
+
+  static list({ skip, take, q }) {
+    return prisma.customer.findMany({ where: this._where({ q }), orderBy: { name: "asc" }, skip, take });
+  }
+
+  static count({ q } = {}) {
+    return prisma.customer.count({ where: this._where({ q }) });
+  }
+
+  static async update(id, data) {
+    const record = await prisma.customer.update({ where: { id }, data });
+    return new CustomerEntity(record);
+  }
+
+  // Has a customer_portal User already been provisioned for this customer?
+  // Used to guard against inviting the same customer twice.
+  static hasPortalUser(id) {
+    return prisma.user.findFirst({ where: { customerId: id, role: "customer_portal" } });
+  }
 }
 
 module.exports = Customer;

@@ -3,6 +3,7 @@ const Quotation = require("../../models/Quotation");
 const Customer = require("../../models/Customer");
 const Product = require("../../models/Product");
 const AuditLog = require("../../models/AuditLog");
+const NegotiationMessage = require("../../models/NegotiationMessage");
 const PricingService = require("../../services/pricing.service");
 const RiskScoreService = require("../../services/riskScore.service");
 const ApprovalRoutingService = require("../../services/approvalRouting.service");
@@ -122,6 +123,20 @@ class QuotationService {
     });
 
     return { quotation: updated, levels };
+  }
+
+  // PS: "Sales Rep responds to customer negotiation requests" — the rep side
+  // of the same thread the portal customer writes to (portalNegotiation.service.js).
+  // Reuses the exact same NegotiationMessage model/type, just written from the
+  // internal side instead of the portal side — one thread, two writers.
+  async getMessages(id, actor) {
+    await this.getOne(id, actor); // ownership + existence check
+    return NegotiationMessage.findByQuotationId(id);
+  }
+
+  async postMessage(id, actor, { quotationLineId, comment }) {
+    await this.getOne(id, actor);
+    return NegotiationMessage.create({ quotationId: id, quotationLineId, type: NegotiationMessage.Type.comment, comment });
   }
 
   // Live, per-line — no quotation needs to exist yet, no DB write.

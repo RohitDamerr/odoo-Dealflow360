@@ -37,4 +37,10 @@ const discountCheckQuerySchema = Joi.object({
   discountPercent: Joi.number().min(0).max(100).required(),
 });
 
-module.exports = { createQuotationSchema, replaceLinesSchema, listQuotationsQuerySchema, discountCheckQuerySchema };
+// Rep's side of the negotiation thread — same shape as the portal's commentSchema.
+const postMessageSchema = Joi.object({
+  quotationLineId: cuidId.optional(),
+  comment: Joi.string().min(1).max(1000).required(),
+});
+
+module.exports = { createQuotationSchema, replaceLinesSchema, listQuotationsQuerySchema, discountCheckQuerySchema, postMessageSchema };

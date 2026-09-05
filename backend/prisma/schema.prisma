@@ -71,6 +71,29 @@ enum ApprovalStatus {
   returned
 }
 
+enum FulfillmentStatus {
+  fulfilled // allocated from a real warehouse
+  backorder // qty that couldn't be allocated anywhere yet, pending restock
+}
+
+enum NegotiationMessageType {
+  comment
+  counter_discount
+  confirm
+}
+
+enum DealHealthAlertType {
+  stalled_deal
+  discount_anomaly
+}
+
+enum DealHealthAlertStatus {
+  open
+  nudged
+  escalated
+  resolved
+}
+
 model Customer {
   id        String       @id @default(cuid())
   name      String
@@ -82,8 +105,9 @@ model Customer {
   // one customer can have one portal user in practice; modeled as a relation
   // (not a duplicated FK back-reference) — see DATA_LAYER.md's "single source
   // of truth" rule, same reasoning applied here even though the DB changed.
-  portalUsers User[]
-  quotations  Quotation[]
+  portalUsers      User[]
+  quotations       Quotation[]
+  magicLinkTokens  MagicLinkToken[]
 
   // no index on tier yet — nothing queries customers by tier standalone;
   // add one the day a real query path needs it, not before (ARCHITECTURE.md §4b)
@@ -105,6 +129,7 @@ model User {
 
   quotationsAsRep  Quotation[]
   approvalActions  ApprovalRequest[]
+  refreshTokens    RefreshToken[]
 
   @@index([customerId])
   @@map("users")
@@ -115,6 +140,10 @@ model Product {
   name           String
   category       String
   price          Float
+  // Cost basis — only real use so far is upsell.service.js's margin-threshold
+  // filter (marginPercent = (price - cost) / price). Defaults to 0 (100%
+  // margin) so existing/seeded products don't need backfilling before this works.
+  cost           Float           @default(0)
   unit           String
   taxPercent     Float           @default(0)
   description    String?
@@ -128,6 +157,11 @@ model Product {
   variants       ProductVariant[]
   priceLists     PriceList[]
   quotationLines QuotationLine[]
+  stockItems     StockItem[]
+  // Two relations to the same model pair need distinct names — a product can
+  // appear as either side of an upsell pairing.
+  upsellRulesAsSource    UpsellRule[] @relation("UpsellSource")
+  upsellRulesAsSuggested UpsellRule[] @relation("UpsellSuggested")
 
   // catalog filter-by-category + name sort; prefix also serves category-only queries
   @@index([category, name])
@@ -212,8 +246,11 @@ model Quotation {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  lines            QuotationLine[]
-  approvalRequests ApprovalRequest[]
+  lines               QuotationLine[]
+  approvalRequests    ApprovalRequest[]
+  fulfillmentSplits   FulfillmentSplit[]
+  negotiationMessages NegotiationMessage[]
+  dealHealthAlerts    DealHealthAlert[]
 
   // Kanban/list-by-stage, newest first
   @@index([status, createdAt(sort: Desc)])
@@ -244,6 +281,9 @@ model QuotationLine {
   subscriptionPlanId String?
   createdAt       DateTime @default(now())
 
+  fulfillmentSplits   FulfillmentSplit[]
+  negotiationMessages NegotiationMessage[]
+
   @@index([quotationId])
   @@map("quotation_lines")
 }
@@ -270,6 +310,67 @@ model ApprovalRequest {
   @@map("approval_requests")
 }
 
+model Warehouse {
+  id                 String   @id @default(cuid())
+  name               String
+  // Relative cost factor per unit shipped from here — the auto-split
+  // algorithm fills the cheapest warehouse first, minimizing shipment count
+  // (fulfillmentSplit.service.js).
+  shippingCostWeight Float    @default(1)
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  stockItems        StockItem[]
+  fulfillmentSplits FulfillmentSplit[]
+
+  @@map("warehouses")
+}
+
+// One row per (warehouse, product) — live stock level + how much of it is
+// already committed to other orders (reserved). Available = quantityOnHand - reserved.
+model StockItem {
+  id             String    @id @default(cuid())
+  warehouseId    String
+  warehouse      Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+  productId      String
+  product        Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  quantityOnHand Int       @default(0)
+  reserved       Int       @default(0)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  // fulfillment split's per-warehouse stock check
+  @@unique([warehouseId, productId])
+  // "total stock across all warehouses" rollup
+  @@index([productId])
+  @@map("stock_items")
+}
+
+// One row per (quotation line, warehouse) allocation — not embedded in
+// Quotation/QuotationLine since it's queried independently across many
+// orders ("orders awaiting fulfillment" per warehouse — DATA_LAYER.md's rule).
+// warehouseId is null only for a backorder row (couldn't be allocated anywhere yet).
+model FulfillmentSplit {
+  id              String            @id @default(cuid())
+  quotationId     String
+  quotation       Quotation         @relation(fields: [quotationId], references: [id])
+  quotationLineId String
+  quotationLine   QuotationLine     @relation(fields: [quotationLineId], references: [id])
+  warehouseId     String?
+  warehouse       Warehouse?        @relation(fields: [warehouseId], references: [id])
+  qty             Int
+  shipmentCost    Float             @default(0)
+  status          FulfillmentStatus @default(fulfilled)
+  createdAt       DateTime          @default(now())
+
+  // split detail for one order
+  @@index([quotationId])
+  // "orders awaiting fulfillment" per warehouse + backorder scan
+  @@index([warehouseId, status])
+  @@map("fulfillment_splits")
+}
+
 // Every approval/rejection/edit must be traceable — actorId nullable since
 // system-triggered actions (e.g. auto-approve) have no human actor.
 model AuditLog {
@@ -283,4 +384,92 @@ model AuditLog {
 
   @@index([entityType, entityId, createdAt(sort: Desc)])
   @@map("audit_logs")
+}
+
+// Single-use, short-lived portal login link — AUTH.md §3. tokenHash, never
+// the raw token (same principle as password hashes); the raw token only ever
+// exists in the one-time link itself.
+model MagicLinkToken {
+  id         String   @id @default(cuid())
+  tokenHash  String   @unique
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id])
+  expiresAt  DateTime
+  used       Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@index([customerId])
+  @@map("magic_link_tokens")
+}
+
+// Long-lived credential that renews an access token without re-entering a
+// password — tokenHash only (same principle as MagicLinkToken/passwords),
+// rotated on every use (old row revoked, new one issued) so a leaked refresh
+// token can't be replayed indefinitely once it's been used legitimately once.
+model RefreshToken {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  revoked   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+// Not embedded (Postgres has no document embedding, and DATA_LAYER.md's rule
+// no longer forces the call anyway) — a normal FK'd table, always read as one
+// ordered thread per quotation.
+model NegotiationMessage {
+  id                     String                 @id @default(cuid())
+  quotationId            String
+  quotation              Quotation              @relation(fields: [quotationId], references: [id])
+  quotationLineId        String?
+  quotationLine          QuotationLine?         @relation(fields: [quotationLineId], references: [id])
+  type                   NegotiationMessageType
+  comment                String?
+  counterDiscountPercent Float?
+  createdAt              DateTime               @default(now())
+
+  // ordered message thread per quotation
+  @@index([quotationId, createdAt])
+  @@map("negotiation_messages")
+}
+
+// Admin-configured product pairing for the upsell panel (upsell.service.js).
+model UpsellRule {
+  id                 String   @id @default(cuid())
+  sourceProductId    String
+  sourceProduct      Product  @relation("UpsellSource", fields: [sourceProductId], references: [id], onDelete: Cascade)
+  suggestedProductId String
+  suggestedProduct   Product  @relation("UpsellSuggested", fields: [suggestedProductId], references: [id], onDelete: Cascade)
+  coPurchaseWeight   Float    @default(1)
+  promoted           Boolean  @default(false)
+  minMarginThreshold Float    @default(0)
+  createdAt          DateTime @default(now())
+
+  // "what pairs with this product" lookup — the only real query path
+  @@index([sourceProductId])
+  @@map("upsell_rules")
+}
+
+// dealHealth.service.js's findings — one row per detected issue, not
+// recomputed fresh every dashboard load.
+model DealHealthAlert {
+  id          String                 @id @default(cuid())
+  quotationId String
+  quotation   Quotation              @relation(fields: [quotationId], references: [id])
+  type        DealHealthAlertType
+  status      DealHealthAlertStatus  @default(open)
+  detail      String
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+
+  // active-alerts dashboard feed
+  @@index([status, createdAt(sort: Desc)])
+  // "does this quotation already have an open alert" de-dup check
+  @@index([quotationId, type])
+  @@map("deal_health_alerts")
 }

@@ -1,10 +1,12 @@
 const asyncHandler = require("../../utils/asyncHandler");
 const QuotationService = require("./quotation.service");
+const UpsellService = require("../../services/upsell.service");
 const { parsePagination, buildPageMeta } = require("../../utils/pagination");
 
 class QuotationsController {
-  constructor(quotationService = new QuotationService()) {
+  constructor(quotationService = new QuotationService(), upsellService = new UpsellService()) {
     this.quotationService = quotationService;
+    this.upsellService = upsellService;
   }
 
   create = asyncHandler(async (req, res) => {
@@ -35,6 +37,23 @@ class QuotationsController {
       success: true,
       data: { quotation, requiresApproval: levels.length > 0, approvalLevels: levels },
     });
+  });
+
+  messages = asyncHandler(async (req, res) => {
+    const messages = await this.quotationService.getMessages(req.params.id, req.user);
+    res.json({ success: true, data: { messages } });
+  });
+
+  postMessage = asyncHandler(async (req, res) => {
+    const message = await this.quotationService.postMessage(req.params.id, req.user, req.body);
+    res.status(201).json({ success: true, data: { message } });
+  });
+
+  upsellSuggestions = asyncHandler(async (req, res) => {
+    const quotation = await this.quotationService.getOne(req.params.id, req.user);
+    const cartProductIds = [...new Set(quotation.lines.map((l) => l.productId))];
+    const suggestions = await this.upsellService.suggest(cartProductIds);
+    res.json({ success: true, data: { suggestions } });
   });
 
   checkDiscount = asyncHandler(async (req, res) => {
