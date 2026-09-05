@@ -1,6 +1,7 @@
 const asyncHandler = require("../../utils/asyncHandler");
 const User = require("../../models/User");
 const ApiError = require("../../utils/ApiError");
+const { parsePagination, buildPageMeta } = require("../../utils/pagination");
 
 class UsersController {
   // Admin provisions internal roles here — self-signup is locked to sales_rep.
@@ -17,24 +18,11 @@ class UsersController {
 
   // Page-based pagination — small, bounded, admin-managed collection.
   list = asyncHandler(async (req, res) => {
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(100, parseInt(req.query.limit, 10) || 20);
+    const pagination = parsePagination(req.query);
 
-    const [data, totalCount] = await Promise.all([
-      User.find()
-        .select("name email role customerId createdAt")
-        .sort("-createdAt")
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .lean(),
-      User.countDocuments(),
-    ]);
+    const [data, totalCount] = await Promise.all([User.list(pagination), User.count()]);
 
-    res.json({
-      success: true,
-      data,
-      meta: { page, limit, totalPages: Math.ceil(totalCount / limit), totalCount },
-    });
+    res.json({ success: true, data, meta: buildPageMeta(pagination, totalCount) });
   });
 }
 

@@ -1,14 +1,15 @@
 const jwt = require("jsonwebtoken");
 const User = require("../../models/User");
 const ApiError = require("../../utils/ApiError");
+const { AUTH_TOKEN_TTL_JWT } = require("../../config/constants");
 
 // Pure business logic — knows nothing about req/res/cookies. AuthController
 // owns the HTTP concerns; this class owns the auth rules.
 class AuthService {
   issueToken(user) {
-    const payload = { id: user._id, role: user.role };
-    const token = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: "7d" });
-    return { token, user: { id: user._id, name: user.name, email: user.email, role: user.role } };
+    const payload = { id: user.id, role: user.role, ...(user.customerId ? { customerId: user.customerId } : {}) };
+    const token = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: AUTH_TOKEN_TTL_JWT });
+    return { token, user: { id: user.id, name: user.name, email: user.email, role: user.role } };
   }
 
   async signup({ name, email, password }) {
@@ -18,7 +19,7 @@ class AuthService {
     // self-signup is intentionally locked to sales_rep — admin/manager/finance
     // accounts are provisioned by an existing admin, not open signup
     const passwordHash = await User.hashPassword(password);
-    const user = await User.create({ name, email, passwordHash, role: "sales_rep" });
+    const user = await User.create({ name, email, passwordHash, role: User.Role.sales_rep });
     return this.issueToken(user);
   }
 

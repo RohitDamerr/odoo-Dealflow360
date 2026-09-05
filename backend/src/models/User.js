@@ -1,61 +1,70 @@
-const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
+const { Role } = require("@prisma/client");
+const prisma = require("../config/prisma");
 
-const ROLES = ["admin", "sales_rep", "sales_manager", "finance_ops", "customer_portal"];
+// Derived from the Prisma schema's enum (single source of truth — no second,
+// hand-typed copy of the role list to drift out of sync with prisma/schema.prisma).
+const ROLES = Object.values(Role);
 const SALT_ROUNDS = 10;
 
-const userSchema = new mongoose.Schema(
-  {
-    name: { type: String, required: true, trim: true },
-    email: { type: String, required: true, trim: true, lowercase: true },
-    role: { type: String, enum: ROLES, required: true },
+// Wraps a raw Prisma `user` row so callers keep an object with behavior
+// (comparePassword, toJSON) instead of a plain data bag.
+class UserEntity {
+  constructor(record) {
+    Object.assign(this, record);
+  }
 
-    // internal users (admin/sales_rep/sales_manager/finance_ops) authenticate with a password
-    passwordHash: {
-      type: String,
-      required: function () {
-        return this.role !== "customer_portal";
-      },
-    },
+  comparePassword(plainPassword) {
+    if (!this.passwordHash) return Promise.resolve(false);
+    return bcrypt.compare(plainPassword, this.passwordHash);
+  }
 
-    // portal users authenticate via magic link and are tied to exactly one customer
-    customerId: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: "Customer",
-      required: function () {
-        return this.role === "customer_portal";
-      },
-    },
-  },
-  { timestamps: true }
-);
+  // res.json() -> JSON.stringify() calls this automatically: the hash never leaves the process.
+  toJSON() {
+    const { passwordHash, ...safe } = this;
+    return safe;
+  }
+}
 
-// login lookup
-userSchema.index({ email: 1 }, { unique: true });
+// Static-only class — no instances of `User` itself, only of `UserEntity`.
+// Keeps every Prisma call for this table behind one place.
+class User {
+  static ROLES = ROLES;
+  static Role = Role; // e.g. User.Role.sales_rep — avoids bare string literals at call sites
 
-// --- instance methods: behavior that belongs to a single user document ---
-userSchema.methods.comparePassword = function (plainPassword) {
-  if (!this.passwordHash) return Promise.resolve(false);
-  return bcrypt.compare(plainPassword, this.passwordHash);
-};
+  static hashPassword(plainPassword) {
+    return bcrypt.hash(plainPassword, SALT_ROUNDS);
+  }
 
-// --- statics: behavior that belongs to the collection as a whole ---
-userSchema.statics.findByEmail = function (email) {
-  return this.findOne({ email });
-};
+  static async findByEmail(email) {
+    const record = await prisma.user.findUnique({ where: { email } });
+    return record ? new UserEntity(record) : null;
+  }
 
-userSchema.statics.hashPassword = function (plainPassword) {
-  return bcrypt.hash(plainPassword, SALT_ROUNDS);
-};
+  static async findById(id) {
+    const record = await prisma.user.findUnique({ where: { id } });
+    return record ? new UserEntity(record) : null;
+  }
 
-userSchema.set("toJSON", {
-  transform: (_doc, ret) => {
-    delete ret.passwordHash; // never let the hash leak through res.json(user)
-    return ret;
-  },
-});
+  static async create({ name, email, role, passwordHash, customerId }) {
+    const record = await prisma.user.create({ data: { name, email, role, passwordHash, customerId } });
+    return new UserEntity(record);
+  }
 
-const User = mongoose.model("User", userSchema);
-User.ROLES = ROLES;
+  // Page-based pagination — see ARCHITECTURE.md §8.1. List-shaped projection
+  // only (no passwordHash column even selected, not just stripped after).
+  static list({ skip, take }) {
+    return prisma.user.findMany({
+      select: { id: true, name: true, email: true, role: true, customerId: true, createdAt: true },
+      orderBy: { createdAt: "desc" },
+      skip,
+      take,
+    });
+  }
+
+  static count() {
+    return prisma.user.count();
+  }
+}
 
 module.exports = User;

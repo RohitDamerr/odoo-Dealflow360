@@ -5,6 +5,9 @@ module.exports = {
   "products:write": ["admin"],
   "products:read": ["admin", "sales_rep", "sales_manager", "finance_ops"],
 
+  "pricelists:write": ["admin"],
+  "pricelists:read": ["admin", "sales_rep", "sales_manager", "finance_ops"],
+
   "discount-tiers:config": ["admin", "sales_manager"],
   "warehouses:config": ["admin"],
   "subscription-plans:config": ["admin"],

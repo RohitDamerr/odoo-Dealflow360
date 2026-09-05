@@ -1,0 +1,250 @@
+// DealFlow360 — Prisma schema (PostgreSQL)
+// Only the models actually built so far (User + Customer, the RBAC/Auth slice).
+// Quotation/Product/etc. get added here as those modules are built — see the
+// backend build-order notes; the schema evolves alongside the code, not ahead of it.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  admin
+  sales_rep
+  sales_manager
+  finance_ops
+  customer_portal
+}
+
+enum CustomerTier {
+  bronze
+  silver
+  gold
+}
+
+enum RecurringCycle {
+  monthly
+  quarterly
+  yearly
+}
+
+enum PriceAdjustmentType {
+  none
+  percent_off
+  fixed_price
+}
+
+enum QuotationStatus {
+  draft
+  pending_approval
+  approved
+  rejected
+  sent
+  negotiation
+  confirmed
+}
+
+enum RiskLevel {
+  none
+  medium
+  high
+}
+
+enum LineType {
+  one_time
+  subscription
+}
+
+model Customer {
+  id        String       @id @default(cuid())
+  name      String
+  email     String       @unique
+  tier      CustomerTier @default(bronze)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  // one customer can have one portal user in practice; modeled as a relation
+  // (not a duplicated FK back-reference) — see DATA_LAYER.md's "single source
+  // of truth" rule, same reasoning applied here even though the DB changed.
+  portalUsers User[]
+  quotations  Quotation[]
+
+  // no index on tier yet — nothing queries customers by tier standalone;
+  // add one the day a real query path needs it, not before (ARCHITECTURE.md §4b)
+  @@map("customers")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  role         Role
+  // internal users (admin/sales_rep/sales_manager/finance_ops) authenticate with a password
+  passwordHash String?
+  // portal users authenticate via magic link and are tied to exactly one customer
+  customerId   String?
+  customer     Customer? @relation(fields: [customerId], references: [id])
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  quotationsAsRep Quotation[]
+
+  @@index([customerId])
+  @@map("users")
+}
+
+model Product {
+  id             String          @id @default(cuid())
+  name           String
+  category       String
+  price          Float
+  unit           String
+  taxPercent     Float           @default(0)
+  description    String?
+  isSubscription Boolean         @default(false)
+  recurringCycle RecurringCycle?
+  quantityOnHand Int             @default(0)
+  isActive       Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  variants       ProductVariant[]
+  priceLists     PriceList[]
+  quotationLines QuotationLine[]
+
+  // catalog filter-by-category + name sort; prefix also serves category-only queries
+  @@index([category, name])
+  @@map("products")
+}
+
+// Not embedded (unlike the earlier Mongo design) — Postgres has no document
+// embedding, so this is a normal FK'd table. Always read with its parent
+// product though, so beyond the FK index nothing standalone is needed.
+model ProductVariant {
+  id         String   @id @default(cuid())
+  productId  String
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  attribute  String // e.g. "Color", "RAM"
+  value      String // e.g. "Blue", "8GB"
+  extraPrice Float    @default(0)
+  createdAt  DateTime @default(now())
+
+  @@index([productId])
+  @@map("product_variants")
+}
+
+// One row per (product, tier, currency) — "price for this product at this
+// tier" lookup, see ARCHITECTURE.md §4b's original reasoning (still applies
+// under Postgres, just as a real FK'd table instead of a Mongo collection).
+model PriceList {
+  id               String              @id @default(cuid())
+  productId        String
+  product          Product             @relation(fields: [productId], references: [id], onDelete: Cascade)
+  tier             CustomerTier
+  currency         String // e.g. "USD", "EUR"
+  adjustmentType   PriceAdjustmentType @default(none)
+  adjustmentValue  Float? // percent (0-100) for percent_off, absolute price for fixed_price
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  @@unique([productId, tier, currency])
+  @@map("price_lists")
+}
+
+// Singleton config doc (ARCHITECTURE.md's DiscountTier note, RISK_SCORE.md §2)
+// — one row for the whole system, cached in-process, no index needed.
+model DiscountConfig {
+  id                String   @id @default("singleton")
+  tierCeilings      Json // [{ tier: "bronze", maxDiscount: 5 }, ...]
+  categoryCeilings  Json // [{ category: "hardware", maxDiscount: 15 }, ...]
+  updatedAt         DateTime @updatedAt
+
+  @@map("discount_config")
+}
+
+// Singleton config doc — escalation cutoff for the blended risk score
+// (RISK_SCORE.md §6).
+model ApprovalChainRule {
+  id                        String   @id @default("singleton")
+  financeEscalationThreshold Int
+  updatedAt                 DateTime @updatedAt
+
+  @@map("approval_chain_rule")
+}
+
+model Quotation {
+  id        String          @id @default(cuid())
+  customerId String
+  customer  Customer        @relation(fields: [customerId], references: [id])
+  repId     String
+  rep       User            @relation(fields: [repId], references: [id])
+  status    QuotationStatus @default(draft)
+
+  // Display-only denormalized copy for list/kanban screens — never read by
+  // business logic (risk scoring always re-fetches live Customer.tier).
+  // See DATA_LAYER.md §4's single hard rule for this pattern.
+  customerName String
+  customerTier CustomerTier
+
+  blendedRiskScore Float     @default(0)
+  riskLevel        RiskLevel @default(none)
+  // Frozen at submit time (RISK_SCORE.md §10) — later catalog/config changes
+  // never retroactively alter a quotation already routed for approval.
+  lineRiskSnapshot Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  lines QuotationLine[]
+
+  // Kanban/list-by-stage, newest first
+  @@index([status, createdAt(sort: Desc)])
+  // "my quotations" + deal-health rep-average calc
+  @@index([repId, createdAt(sort: Desc)])
+  // portal's "my quotations" + customer history
+  @@index([customerId])
+  @@map("quotations")
+}
+
+// Not embedded (Postgres has no document embedding) — a normal FK'd table,
+// always read/written with its parent quotation. See DATA_LAYER.md.
+model QuotationLine {
+  id              String   @id @default(cuid())
+  quotationId     String
+  quotation       Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  productId       String
+  product         Product  @relation(fields: [productId], references: [id])
+  qty             Int
+  // Resolved server-side from Product.price + PriceList adjustment at the
+  // moment the line was added — never trust a client-supplied price, and
+  // snapshotting it means a later catalog price change doesn't retroactively
+  // alter an existing quotation.
+  unitPrice       Float
+  discountPercent Float    @default(0)
+  lineType        LineType @default(one_time)
+  // Not yet a real FK — SubscriptionPlan doesn't exist until the Billing module.
+  subscriptionPlanId String?
+  createdAt       DateTime @default(now())
+
+  @@index([quotationId])
+  @@map("quotation_lines")
+}
+
+// Every approval/rejection/edit must be traceable — actorId nullable since
+// system-triggered actions (e.g. auto-approve) have no human actor.
+model AuditLog {
+  id         String   @id @default(cuid())
+  entityType String
+  entityId   String
+  action     String
+  actorId    String?
+  reason     String?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId, createdAt(sort: Desc)])
+  @@map("audit_logs")
+}

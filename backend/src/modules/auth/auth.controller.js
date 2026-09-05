@@ -1,11 +1,14 @@
 const asyncHandler = require("../../utils/asyncHandler");
 const AuthService = require("./auth.service");
+const { AUTH_TOKEN_TTL_MS } = require("../../config/constants");
 
+// Same duration as the JWT's own expiry (config/constants.js) — one constant,
+// not two independently hardcoded values that could drift out of sync.
 const COOKIE_OPTIONS = {
   httpOnly: true,
   secure: process.env.NODE_ENV === "production",
   sameSite: "strict",
-  maxAge: 7 * 24 * 60 * 60 * 1000,
+  maxAge: AUTH_TOKEN_TTL_MS,
 };
 
 // Owns HTTP concerns only (req/res/cookies) — delegates all business rules to AuthService.

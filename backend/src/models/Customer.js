@@ -1,24 +1,34 @@
-const mongoose = require("mongoose");
+const { CustomerTier } = require("@prisma/client");
+const prisma = require("../config/prisma");
 
-const TIERS = ["bronze", "silver", "gold"];
+// Derived from the Prisma schema's enum (single source of truth — no second,
+// hand-typed copy of the tier list to drift out of sync with prisma/schema.prisma).
+const TIERS = Object.values(CustomerTier);
 
-const customerSchema = new mongoose.Schema(
-  {
-    name: { type: String, required: true, trim: true },
-    email: { type: String, required: true, trim: true, lowercase: true },
-    tier: { type: String, enum: TIERS, required: true, default: "bronze" },
+class CustomerEntity {
+  constructor(record) {
+    Object.assign(this, record);
+  }
+}
 
-    // set once the customer accepts a portal invite (modules/customers) and creates a User
-    // with role: "customer_portal" — see AUTH.md §3
-    portalUserId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
-  },
-  { timestamps: true }
-);
+class Customer {
+  static TIERS = TIERS;
+  static Tier = CustomerTier; // e.g. Customer.Tier.gold — avoids bare string literals at call sites
 
-// portal auth → customer resolution — see ARCHITECTURE.md §4b
-customerSchema.index({ portalUserId: 1 }, { unique: true, sparse: true });
-// admin customer search
-customerSchema.index({ name: "text" });
+  static async create({ name, email, tier }) {
+    const record = await prisma.customer.create({ data: { name, email, tier } });
+    return new CustomerEntity(record);
+  }
 
-module.exports = mongoose.model("Customer", customerSchema);
-module.exports.TIERS = TIERS;
+  static async findById(id) {
+    const record = await prisma.customer.findUnique({ where: { id } });
+    return record ? new CustomerEntity(record) : null;
+  }
+
+  static async findByEmail(email) {
+    const record = await prisma.customer.findUnique({ where: { email } });
+    return record ? new CustomerEntity(record) : null;
+  }
+}
+
+module.exports = Customer;

@@ -1,8 +1,8 @@
-const mongoose = require("mongoose");
+const prisma = require("./prisma");
 
 const connectDB = async () => {
-  await mongoose.connect(process.env.MONGO_URI);
-  console.log(`MongoDB connected: ${mongoose.connection.host}`);
+  await prisma.$connect();
+  console.log("PostgreSQL connected via Prisma");
 };
 
 module.exports = connectDB;

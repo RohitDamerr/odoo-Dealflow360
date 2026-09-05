@@ -1,0 +1,107 @@
+const Quotation = require("../../models/Quotation");
+const Customer = require("../../models/Customer");
+const Product = require("../../models/Product");
+const AuditLog = require("../../models/AuditLog");
+const PricingService = require("../../services/pricing.service");
+const RiskScoreService = require("../../services/riskScore.service");
+const ApiError = require("../../utils/ApiError");
+
+// Data-scope layer (RBAC.md §4) — same query, different filter per role.
+// sales_rep sees only their own deals; everyone else internal sees all.
+function quotationScope(user) {
+  if (user.role === "sales_rep") return { repId: user.id };
+  return {};
+}
+
+class QuotationService {
+  constructor(pricingService = new PricingService(), riskScoreService = new RiskScoreService()) {
+    this.pricingService = pricingService;
+    this.riskScoreService = riskScoreService;
+  }
+
+  async create({ customerId, repId, lines }) {
+    const customer = await Customer.findById(customerId);
+    if (!customer) throw new ApiError(404, "Customer not found");
+
+    const pricedLines = await this.pricingService.priceLines(lines, customer.tier);
+    const quotation = await Quotation.create({
+      customerId,
+      repId,
+      customerName: customer.name,
+      customerTier: customer.tier,
+      lines: pricedLines,
+    });
+
+    await AuditLog.write({ entityType: "Quotation", entityId: quotation.id, action: "create", actorId: repId });
+    return quotation;
+  }
+
+  async getOne(id, user) {
+    const quotation = await Quotation.findById(id);
+    if (!quotation) throw new ApiError(404, "Quotation not found");
+    if (user.role === "sales_rep" && quotation.repId !== user.id) {
+      throw new ApiError(403, "Insufficient permissions");
+    }
+    return quotation;
+  }
+
+  list(user, { page, limit, status }) {
+    const scope = quotationScope(user);
+    return Promise.all([
+      Quotation.list({ skip: (page - 1) * limit, take: limit, scope, status }),
+      Quotation.count({ scope, status }),
+    ]);
+  }
+
+  async replaceLines(id, lines, actor) {
+    const quotation = await this.getOne(id, actor);
+    if (quotation.status !== Quotation.Status.draft) {
+      throw new ApiError(409, `Only draft quotations can have their lines edited (current status: ${quotation.status})`);
+    }
+
+    const pricedLines = await this.pricingService.priceLines(lines, quotation.customerTier);
+    const updated = await Quotation.replaceLines(id, pricedLines);
+    await AuditLog.write({ entityType: "Quotation", entityId: id, action: "update_lines", actorId: actor.id });
+    return updated;
+  }
+
+  // Computes + persists the blended risk score, sets the resulting status.
+  // Does NOT create the ApprovalRequest chain — that hand-off is the next
+  // module (approvalRouting.service.js), which will call this and act on
+  // `levels`. This module's job ends at "here's the score and the status."
+  async submit(id, actor) {
+    const quotation = await this.getOne(id, actor);
+    if (quotation.status !== Quotation.Status.draft) {
+      throw new ApiError(409, `Cannot submit a quotation in status: ${quotation.status}`);
+    }
+
+    const { blendedRiskScore, lineRiskSnapshot } = await this.riskScoreService.computeBlendedRiskScore(
+      quotation.lines,
+      quotation.customerTier
+    );
+    const { riskLevel, levels } = await this.riskScoreService.determineApprovalLevel(blendedRiskScore);
+    const status = levels.length ? Quotation.Status.pending_approval : Quotation.Status.approved;
+
+    const updated = await Quotation.updateAfterSubmit(id, { blendedRiskScore, riskLevel, lineRiskSnapshot, status });
+
+    await AuditLog.write({
+      entityType: "Quotation",
+      entityId: id,
+      action: "submit",
+      actorId: actor.id,
+      reason: `blended risk score ${blendedRiskScore} (${riskLevel})`,
+    });
+
+    return { quotation: updated, levels };
+  }
+
+  // Live, per-line — no quotation needs to exist yet, no DB write.
+  async checkDiscount({ productId, customerId, discountPercent }) {
+    const [product, customer] = await Promise.all([Product.findById(productId), Customer.findById(customerId)]);
+    if (!product) throw new ApiError(404, "Product not found");
+    if (!customer) throw new ApiError(404, "Customer not found");
+    return this.riskScoreService.checkLineDiscount(discountPercent, product.category, customer.tier);
+  }
+}
+
+module.exports = QuotationService;
