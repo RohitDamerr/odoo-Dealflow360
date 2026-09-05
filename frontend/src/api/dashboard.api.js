@@ -6,7 +6,25 @@ import api from "./client";
 // browser's save dialog manually.
 async function downloadViaBlob(path, params, filename) {
   const response = await api.get(path, { params, responseType: "blob" });
-  const url = window.URL.createObjectURL(new Blob([response.data]));
+  const blob = response.data;
+
+  // If the request actually failed server-side (expired token, permission
+  // denied, whatever), the body is still a JSON error — but because
+  // responseType is "blob", axios doesn't parse it, so without this check
+  // the error JSON would silently download as a "report.pdf" full of
+  // garbage text instead of surfacing the real error.
+  if (blob.type && blob.type.includes("json")) {
+    const text = await blob.text();
+    let message = "Export failed";
+    try {
+      message = JSON.parse(text).message || message;
+    } catch {
+      // not JSON either — keep the generic message
+    }
+    throw new Error(message);
+  }
+
+  const url = window.URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.setAttribute("download", filename);

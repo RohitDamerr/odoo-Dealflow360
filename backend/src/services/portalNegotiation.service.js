@@ -31,7 +31,7 @@ class PortalNegotiationService {
 
   async comment(quotationId, customerId, { quotationLineId, comment }) {
     await this._loadOwnNegotiableQuotation(quotationId, customerId);
-    return NegotiationMessage.create({ quotationId, quotationLineId, type: NegotiationMessage.Type.comment, comment });
+    return NegotiationMessage.create({ quotationId, quotationLineId, type: NegotiationMessage.Type.comment, comment, authorRole: "customer_portal" });
   }
 
   // Mutates the line's discountPercent immediately (the "negotiation" is the
@@ -45,7 +45,7 @@ class PortalNegotiationService {
     return prisma.$transaction(async (tx) => {
       await tx.quotationLine.update({ where: { id: quotationLineId }, data: { discountPercent } });
       const message = await NegotiationMessage.create(
-        { quotationId, quotationLineId, type: NegotiationMessage.Type.counter_discount, comment, counterDiscountPercent: discountPercent },
+        { quotationId, quotationLineId, type: NegotiationMessage.Type.counter_discount, comment, counterDiscountPercent: discountPercent, authorRole: "customer_portal" },
         tx
       );
       await tx.quotation.update({ where: { id: quotationId }, data: { status: Quotation.Status.negotiation } });

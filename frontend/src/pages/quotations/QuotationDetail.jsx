@@ -1,19 +1,19 @@
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { QuotationsApi } from "../../api/quotations.api";
 import { useAsync } from "../../hooks/useAsync";
-import { Loading, ErrorAlert, SuccessAlert, StatusPill } from "../../components/Ui";
+import { Loading, ErrorAlert, StatusPill } from "../../components/Ui";
 import { useAuth } from "../../context/AuthContext";
 import { ROLES } from "../../constants/roles";
 
 export default function QuotationDetail() {
   const { id } = useParams();
   const { user } = useAuth();
-  const { data: quotation, error, loading, refetch } = useAsync(() => QuotationsApi.getOne(id), [id]);
+  const navigate = useNavigate();
+  const { data: quotation, error, loading } = useAsync(() => QuotationsApi.getOne(id), [id]);
   const { data: messages, refetch: refetchMessages } = useAsync(() => QuotationsApi.messages(id), [id]);
   const { data: suggestions } = useAsync(() => QuotationsApi.upsellSuggestions(id), [id]);
 
-  const [submitMsg, setSubmitMsg] = useState("");
   const [actionError, setActionError] = useState("");
   const [comment, setComment] = useState("");
   const [posting, setPosting] = useState(false);
@@ -21,21 +21,21 @@ export default function QuotationDetail() {
 
   const canEdit = user.role === ROLES.admin || user.role === ROLES.sales_rep;
 
+  // Navigates back to the full quotations board instead of lingering on this
+  // one record — staying here made it look like submitting only affected
+  // this single quotation, when what you actually want to see next is where
+  // it landed among everything else.
   async function handleSubmit() {
     setActionError("");
-    setSubmitMsg("");
     setSubmitting(true);
     try {
       const result = await QuotationsApi.submit(id);
-      setSubmitMsg(
-        result.requiresApproval
-          ? `Submitted — routed for approval (${result.approvalLevels.join(" → ")}).`
-          : "Submitted — no approval needed, ready to fulfill."
-      );
-      refetch();
+      const message = result.requiresApproval
+        ? `Submitted — routed for approval (${result.approvalLevels.join(" → ")}).`
+        : "Submitted — no approval needed, ready to fulfill.";
+      navigate("/quotations", { state: { flashMessage: message } });
     } catch (err) {
       setActionError(err.response?.data?.message || "Submit failed");
-    } finally {
       setSubmitting(false);
     }
   }
@@ -61,13 +61,16 @@ export default function QuotationDetail() {
 
   return (
     <>
+      <Link to="/quotations" style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", marginBottom: "0.75rem", fontSize: "0.88rem" }}>
+        <span className="material-symbols-outlined" style={{ fontSize: 18 }}>arrow_back</span>
+        Back to Quotations
+      </Link>
       <div className="page-header">
         <h1>{quotation.customerName}</h1>
         <StatusPill status={quotation.status} />
       </div>
 
       <ErrorAlert message={actionError} />
-      <SuccessAlert message={submitMsg} />
 
       <div className="card">
         <div className="grid-2">
@@ -126,8 +129,10 @@ export default function QuotationDetail() {
         <div className="message-thread">
           {(!messages || messages.length === 0) && <p className="muted">No messages yet.</p>}
           {messages?.map((m) => (
-            <div key={m.id} className="message-bubble">
-              <div className="meta">{m.type} · {new Date(m.createdAt).toLocaleString()}</div>
+            <div key={m.id} className={`message-bubble ${m.authorRole === "customer_portal" ? "from-customer" : "from-internal"}`}>
+              <div className="meta">
+                {m.authorRole === "customer_portal" ? "Customer" : "Internal"} · {m.type.replace("_", " ")} · {new Date(m.createdAt).toLocaleString()}
+              </div>
               {m.comment}
               {m.counterDiscountPercent != null && ` — countered at ${m.counterDiscountPercent}%`}
             </div>

@@ -431,6 +431,13 @@ model NegotiationMessage {
   type                   NegotiationMessageType
   comment                String?
   counterDiscountPercent Float?
+  // Who actually posted this — "comment" is the one message type BOTH sides
+  // can create (portalNegotiationService.comment from the customer,
+  // quotationService.postMessage from the rep/admin), so without this field
+  // there'd be no way to tell them apart in the shared thread. Defaults to
+  // customer_portal since that's the only side that existed before this field
+  // was added (backfills existing rows correctly — they were all portal comments).
+  authorRole             Role                   @default(customer_portal)
   createdAt              DateTime               @default(now())
 
   // ordered message thread per quotation

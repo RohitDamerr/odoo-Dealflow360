@@ -42,8 +42,8 @@ const ROUTES = [
 
   // --- Auth ---
   {
-    method: "post", path: "/auth/signup", tag: "Auth", summary: "Open self-signup — role is a real, required choice (any internal role, admin included; no auth gate)", auth: false,
-    body: { type: "object", required: ["name", "email", "password", "role"], properties: { name: { type: "string", minLength: 2, maxLength: 80 }, email: { type: "string", format: "email" }, password: { type: "string", minLength: 8 }, role: { type: "string", enum: ROLE_ENUM.filter((r) => r !== "customer_portal"), description: "Required — any internal password-based role, including admin. Deliberately ungated: anyone can create an account of any of these roles. customer_portal is excluded (no password; use the magic-link flow instead)" } } },
+    method: "post", path: "/auth/signup", tag: "Auth", summary: "Open self-signup — role is a real, required choice, all 5 roles including customer_portal (no auth gate)", auth: false,
+    body: { type: "object", required: ["name", "email", "password", "role"], properties: { name: { type: "string", minLength: 2, maxLength: 80 }, email: { type: "string", format: "email" }, password: { type: "string", minLength: 8 }, role: { type: "string", enum: ROLE_ENUM, description: "Required — any of the 5 roles, admin and customer_portal included. Deliberately ungated: anyone can create an account of any role. If customer_portal, the linked Customer record is resolved automatically (reused if one already matches this email, created fresh otherwise) — never a client-supplied customerId" } } },
   },
   {
     method: "post", path: "/auth/register", tag: "Auth", summary: "Admin-only: create a user of any internal role, returns a token pair for it immediately", auth: true,

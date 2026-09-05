@@ -32,17 +32,6 @@ export const AuthApi = {
     }
   },
 
-  // Admin-only: create a user of any internal role, logs in as it immediately.
-  async register({ name, email, password, role }) {
-    const { data } = await api.post("/auth/register", { name, email, password, role });
-    return data.data.user;
-  },
-
-  async requestPortalLink(email) {
-    const { data } = await api.post("/auth/portal/request-link", { email });
-    return data.data.link;
-  },
-
   async verifyPortalLink(token) {
     const { data } = await api.get("/auth/portal/verify", { params: { token } });
     tokenStore.set(data.data.accessToken, data.data.refreshToken);

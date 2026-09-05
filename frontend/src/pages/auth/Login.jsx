@@ -35,6 +35,7 @@ export default function Login() {
 
   return (
     <div className="centered-page">
+      <div className="auth-brand">DealFlow360</div>
       <div className="card auth-card">
         <h1>Sign in</h1>
         <p className="subtitle">DealFlow360 internal login</p>

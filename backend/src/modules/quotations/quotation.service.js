@@ -136,7 +136,7 @@ class QuotationService {
 
   async postMessage(id, actor, { quotationLineId, comment }) {
     await this.getOne(id, actor);
-    return NegotiationMessage.create({ quotationId: id, quotationLineId, type: NegotiationMessage.Type.comment, comment });
+    return NegotiationMessage.create({ quotationId: id, quotationLineId, type: NegotiationMessage.Type.comment, comment, authorRole: actor.role });
   }
 
   // Live, per-line — no quotation needs to exist yet, no DB write.

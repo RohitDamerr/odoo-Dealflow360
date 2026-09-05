@@ -37,6 +37,7 @@ export default function Register() {
 
   return (
     <div className="centered-page">
+      <div className="auth-brand">DealFlow360</div>
       <div className="card auth-card">
         <h1>Create an account</h1>
         <p className="subtitle">Pick the role that's yours</p>

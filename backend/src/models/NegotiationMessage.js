@@ -5,9 +5,9 @@ class NegotiationMessage {
   static TYPES = Object.values(NegotiationMessageType);
   static Type = NegotiationMessageType;
 
-  static create({ quotationId, quotationLineId, type, comment, counterDiscountPercent }, client = prisma) {
+  static create({ quotationId, quotationLineId, type, comment, counterDiscountPercent, authorRole }, client = prisma) {
     return client.negotiationMessage.create({
-      data: { quotationId, quotationLineId, type, comment, counterDiscountPercent },
+      data: { quotationId, quotationLineId, type, comment, counterDiscountPercent, authorRole },
     });
   }
 

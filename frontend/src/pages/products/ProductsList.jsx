@@ -1,11 +1,19 @@
 import { useState } from "react";
 import { ProductsApi } from "../../api/products.api";
 import { useAsync } from "../../hooks/useAsync";
-import { Loading, ErrorAlert, SuccessAlert, EmptyState } from "../../components/Ui";
+import { Loading, ErrorAlert, SuccessAlert, EmptyState, ViewToggle, ExportButtons, RecordCard } from "../../components/Ui";
 import { useAuth } from "../../context/AuthContext";
 import { ROLES } from "../../constants/roles";
 
 const emptyForm = { name: "", category: "", price: "", unit: "", taxPercent: "0", description: "" };
+
+const EXPORT_COLUMNS = [
+  { header: "Name", key: "name" },
+  { header: "Category", key: "category" },
+  { header: "Price", key: (p) => p.price.toFixed(2) },
+  { header: "Unit", key: "unit" },
+  { header: "Tax %", key: "taxPercent" },
+];
 
 export default function ProductsList() {
   const { user } = useAuth();
@@ -15,6 +23,7 @@ export default function ProductsList() {
   const [formSuccess, setFormSuccess] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [showForm, setShowForm] = useState(false);
+  const [view, setView] = useState("table");
 
   async function handleCreate(e) {
     e.preventDefault();
@@ -45,13 +54,17 @@ export default function ProductsList() {
     <>
       <div className="page-header">
         <h1>Products</h1>
-        {user.role === ROLES.admin && (
-          <button className="btn" onClick={() => setShowForm((s) => !s)}>{showForm ? "Cancel" : "New product"}</button>
-        )}
+        <div className="btn-row">
+          <ViewToggle view={view} onChange={setView} />
+          {data && <ExportButtons title="Products" columns={EXPORT_COLUMNS} rows={data.data} filename="products" />}
+          {user.role === ROLES.admin && (
+            <button className="btn" onClick={() => setShowForm((s) => !s)}>{showForm ? "Cancel" : "New product"}</button>
+          )}
+        </div>
       </div>
 
       {showForm && (
-        <form className="card stack" onSubmit={handleCreate} style={{ maxWidth: 420 }}>
+        <form className="card stack pop-card" onSubmit={handleCreate} style={{ maxWidth: 420 }}>
           <ErrorAlert message={formError} />
           <div className="field"><label>Name</label><input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
           <div className="field"><label>Category</label><input required value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} /></div>
@@ -71,7 +84,7 @@ export default function ProductsList() {
 
       {data && data.data.length === 0 && <EmptyState label="No products yet." />}
 
-      {data && data.data.length > 0 && (
+      {data && data.data.length > 0 && view === "table" && (
         <table>
           <thead><tr><th>Name</th><th>Category</th><th>Price</th><th>Unit</th><th>Tax %</th></tr></thead>
           <tbody>
@@ -82,6 +95,23 @@ export default function ProductsList() {
             ))}
           </tbody>
         </table>
+      )}
+
+      {data && data.data.length > 0 && view === "card" && (
+        <div className="record-grid">
+          {data.data.map((p) => (
+            <RecordCard
+              key={p.id}
+              title={p.name}
+              fields={[
+                { label: "Category", value: p.category },
+                { label: "Price", value: `$${p.price.toFixed(2)}` },
+                { label: "Unit", value: p.unit },
+                { label: "Tax %", value: `${p.taxPercent}%` },
+              ]}
+            />
+          ))}
+        </div>
       )}
     </>
   );

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { DashboardApi } from "../api/dashboard.api";
 import { useAsync } from "../hooks/useAsync";
@@ -10,6 +11,25 @@ export default function Dashboard() {
   // the caller for that role regardless of what's asked for, so no need to
   // pass anything special here.
   const { data: summary, loading, error } = useAsync(() => DashboardApi.reports(), []);
+  const [exportError, setExportError] = useState("");
+  const [exporting, setExporting] = useState(false);
+
+  // These previously fired without awaiting or catching anything — if the
+  // export failed server-side (expired token, etc.), the client silently did
+  // nothing, or (see dashboard.api.js's downloadViaBlob fix) could even
+  // download the raw error JSON disguised as a .pdf/.xlsx. Now the real error
+  // surfaces instead.
+  async function handleExport(fn) {
+    setExportError("");
+    setExporting(true);
+    try {
+      await fn();
+    } catch (err) {
+      setExportError(err.message || "Export failed");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   return (
     <>
@@ -56,9 +76,14 @@ export default function Dashboard() {
             </table>
           </div>
 
+          <ErrorAlert message={exportError} />
           <div className="btn-row">
-            <button className="btn secondary" onClick={() => DashboardApi.exportPdf()}>Export PDF</button>
-            <button className="btn secondary" onClick={() => DashboardApi.exportXlsx()}>Export Excel</button>
+            <button className="btn secondary" disabled={exporting} onClick={() => handleExport(() => DashboardApi.exportPdf())}>
+              {exporting ? "Exporting…" : "Export PDF"}
+            </button>
+            <button className="btn secondary" disabled={exporting} onClick={() => handleExport(() => DashboardApi.exportXlsx())}>
+              {exporting ? "Exporting…" : "Export Excel"}
+            </button>
           </div>
         </>
       )}

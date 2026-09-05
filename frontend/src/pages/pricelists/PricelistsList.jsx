@@ -2,12 +2,19 @@ import { useState } from "react";
 import { PricelistsApi } from "../../api/pricelists.api";
 import { ProductsApi } from "../../api/products.api";
 import { useAsync } from "../../hooks/useAsync";
-import { Loading, ErrorAlert, SuccessAlert, EmptyState } from "../../components/Ui";
+import { Loading, ErrorAlert, EmptyState, ViewToggle, ExportButtons, RecordCard } from "../../components/Ui";
 
 const TIERS = ["bronze", "silver", "gold"];
 const ADJUSTMENT_TYPES = ["none", "percent_off", "fixed_price"];
 
 const emptyForm = { productId: "", tier: "bronze", currency: "USD", adjustmentType: "none", adjustmentValue: "" };
+
+const EXPORT_COLUMNS = [
+  { header: "Product", key: "product.name" },
+  { header: "Tier", key: "tier" },
+  { header: "Currency", key: "currency" },
+  { header: "Adjustment", key: (pl) => (pl.adjustmentType === "none" ? "—" : `${pl.adjustmentType} (${pl.adjustmentValue})`) },
+];
 
 export default function PricelistsList() {
   const { data, loading, error, refetch } = useAsync(() => PricelistsApi.list({ limit: 100 }), []);
@@ -17,6 +24,7 @@ export default function PricelistsList() {
   const [showForm, setShowForm] = useState(false);
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [view, setView] = useState("table");
 
   const needsValue = form.adjustmentType !== "none";
 
@@ -52,11 +60,15 @@ export default function PricelistsList() {
     <>
       <div className="page-header">
         <h1>Price Lists</h1>
-        <button className="btn" onClick={() => setShowForm((s) => !s)}>{showForm ? "Cancel" : "New / update entry"}</button>
+        <div className="btn-row">
+          <ViewToggle view={view} onChange={setView} />
+          {data && <ExportButtons title="Price Lists" columns={EXPORT_COLUMNS} rows={data.data} filename="price-lists" />}
+          <button className="btn" onClick={() => setShowForm((s) => !s)}>{showForm ? "Cancel" : "New / update entry"}</button>
+        </div>
       </div>
 
       {showForm && (
-        <form className="card stack" onSubmit={handleSave} style={{ maxWidth: 420 }}>
+        <form className="card stack pop-card" onSubmit={handleSave} style={{ maxWidth: 420 }}>
           <ErrorAlert message={formError} />
           <div className="field">
             <label>Product</label>
@@ -94,7 +106,7 @@ export default function PricelistsList() {
       <ErrorAlert message={error} />
       {data && data.data.length === 0 && <EmptyState label="No price list entries yet." />}
 
-      {data && data.data.length > 0 && (
+      {data && data.data.length > 0 && view === "table" && (
         <table>
           <thead><tr><th>Product</th><th>Tier</th><th>Currency</th><th>Adjustment</th><th></th></tr></thead>
           <tbody>
@@ -107,6 +119,23 @@ export default function PricelistsList() {
             ))}
           </tbody>
         </table>
+      )}
+
+      {data && data.data.length > 0 && view === "card" && (
+        <div className="record-grid">
+          {data.data.map((pl) => (
+            <RecordCard
+              key={pl.id}
+              title={pl.product?.name}
+              fields={[
+                { label: "Tier", value: pl.tier },
+                { label: "Currency", value: pl.currency },
+                { label: "Adjustment", value: pl.adjustmentType === "none" ? "—" : `${pl.adjustmentType} (${pl.adjustmentValue})` },
+                { label: "", value: <button className="btn secondary small" onClick={() => handleDelete(pl.id)}>Delete</button> },
+              ]}
+            />
+          ))}
+        </div>
       )}
     </>
   );

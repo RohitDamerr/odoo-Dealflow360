@@ -6,7 +6,6 @@ import { ROLES } from "./constants/roles";
 
 import Login from "./pages/auth/Login";
 import Register from "./pages/auth/Register";
-import PortalRequestLink from "./pages/auth/PortalRequestLink";
 import PortalVerify from "./pages/auth/PortalVerify";
 
 import Dashboard from "./pages/Dashboard";
@@ -46,7 +45,6 @@ export default function App() {
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
-          <Route path="/portal/request-link" element={<PortalRequestLink />} />
           <Route path="/portal/verify" element={<PortalVerify />} />
 
           <Route

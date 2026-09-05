@@ -57,7 +57,7 @@ export default function QuotationCreate() {
 
       <ErrorAlert message={error} />
 
-      <form className="card stack" onSubmit={handleSubmit}>
+      <form className="card stack pop-card" onSubmit={handleSubmit}>
         <div className="field">
           <label htmlFor="customer">Customer</label>
           <select id="customer" required value={customerId} onChange={(e) => setCustomerId(e.target.value)}>

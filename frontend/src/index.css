@@ -142,15 +142,50 @@ a:hover { text-decoration: underline; }
 
 .centered-page {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   min-height: 100vh;
   background: linear-gradient(160deg, var(--bg) 0%, var(--bg-soft) 100%);
 }
 
+/* Left-to-right wipe reveal — the brand name draws itself in before the card
+   below it even starts appearing, like a curtain opening. */
+@keyframes brandWipe {
+  from { clip-path: inset(0 100% 0 0); }
+  to   { clip-path: inset(0 0 0 0); }
+}
+.auth-brand {
+  font-family: "Plus Jakarta Sans", "Segoe UI", sans-serif;
+  font-weight: 800;
+  font-size: 1.9rem;
+  letter-spacing: -0.02em;
+  color: var(--primary);
+  margin-bottom: 1.5rem;
+  animation: brandWipe 0.8s cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-brand { animation: none; }
+}
+
 @keyframes cardEnter {
   from { opacity: 0; transform: translateY(18px); }
   to   { opacity: 1; transform: translateY(0); }
+}
+
+/* "Spread open" reveal for inline create/action forms (New Product, New
+   Customer, stock editor, approval reason panel, etc.) — expands out from
+   its own top-center rather than just appearing, so toggling a form open
+   reads as a deliberate action, not a layout jump. */
+@keyframes spreadOpen {
+  from { opacity: 0; transform: scale(0.9); transform-origin: top center; }
+  to   { opacity: 1; transform: scale(1); transform-origin: top center; }
+}
+.pop-card {
+  animation: spreadOpen 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pop-card { animation: none; }
 }
 .auth-card {
   width: 100%;
@@ -285,10 +320,150 @@ tr:hover td { background: var(--primary-tint); }
 .stat-card .sub { color: var(--primary-tint); font-size: 0.78rem; margin-top: 0.4rem; opacity: 0.85; }
 
 .message-thread { display: flex; flex-direction: column; gap: 0.6rem; margin-bottom: 1rem; max-height: 320px; overflow-y: auto; }
-.message-bubble { background: var(--bg-soft); border: 1px solid var(--border); border-radius: var(--radius-card); padding: 0.6rem 0.8rem; font-size: 0.88rem; }
-.message-bubble .meta { color: var(--text-muted); font-size: 0.75rem; margin-bottom: 0.2rem; }
+.message-bubble { background: var(--bg-soft); border: 1px solid var(--border); border-left: 3px solid var(--border); border-radius: var(--radius-card); padding: 0.6rem 0.8rem; font-size: 0.88rem; }
+.message-bubble .meta { color: var(--text-muted); font-size: 0.75rem; margin-bottom: 0.2rem; text-transform: capitalize; }
+/* Who posted it — customer (gold accent) vs internal staff (olive accent),
+   since "comment" messages can come from either side and would otherwise be
+   indistinguishable in the shared thread. */
+.message-bubble.from-customer { border-left-color: var(--gold); background: var(--gold-bg); }
+.message-bubble.from-internal { border-left-color: var(--primary); background: var(--primary-tint); }
+
+/* --- Kanban board (Quotations pipeline) --- */
+.kanban-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-bottom: 1rem; }
+.kanban-toolbar .search-field { position: relative; flex: 1; min-width: 200px; max-width: 320px; }
+.kanban-toolbar .search-field .material-symbols-outlined {
+  position: absolute; left: 0.6rem; top: 50%; transform: translateY(-50%);
+  color: var(--text-muted); font-size: 18px;
+}
+.kanban-toolbar .search-field input { width: 100%; padding-left: 2rem; }
+
+.kanban-board {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(230px, 1fr);
+  gap: 1rem;
+  overflow-x: auto;
+  padding-bottom: 0.5rem;
+  align-items: start;
+  width: 100%;
+  max-width: 100%;
+}
+.kanban-column {
+  /* Grid items default to min-width:auto, which lets a column's own content
+     force it wider than its minmax() track — this is what was breaking the
+     layout. min-width:0 lets it actually respect the track size and scroll
+     instead of overflowing. */
+  min-width: 0;
+  background: var(--bg-soft);
+  border-radius: var(--radius-card);
+  padding: 0.75rem;
+  min-height: 120px;
+}
+.kanban-column-header { display: flex; align-items: center; justify-content: space-between; padding: 0 0.25rem 0.6rem; }
+.kanban-column-header .title { display: flex; align-items: center; gap: 0.4rem; font-weight: 700; color: var(--primary); font-size: 0.88rem; }
+.kanban-column-header .dot { width: 8px; height: 8px; border-radius: 50%; }
+.kanban-column-header .count {
+  background: var(--surface); color: var(--text-muted); font-size: 0.7rem; font-weight: 700;
+  padding: 0.05rem 0.5rem; border-radius: var(--radius-pill); border: 1px solid var(--border);
+}
+.kanban-cards { display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
+.kanban-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 0.75rem 0.85rem;
+  cursor: pointer;
+  box-shadow: var(--elevation-1);
+  transition: box-shadow 0.15s ease, transform 0.15s ease;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+.kanban-card:hover { box-shadow: var(--elevation-2); transform: translateY(-2px); text-decoration: none; }
+.kanban-card .top-row { display: flex; align-items: start; justify-content: space-between; gap: 0.5rem; min-width: 0; }
+.kanban-card .customer-name { font-weight: 700; color: var(--primary); font-size: 0.92rem; overflow-wrap: break-word; word-break: break-word; }
+.kanban-card .tier { font-size: 0.7rem; color: var(--brown-secondary); text-transform: capitalize; margin-top: 0.15rem; }
+.kanban-card .bottom-row { display: flex; align-items: center; justify-content: space-between; margin-top: 0.6rem; padding-top: 0.5rem; border-top: 1px solid var(--border); font-size: 0.72rem; color: var(--text-muted); }
+.kanban-card .risk-badge {
+  display: inline-flex; align-items: center; gap: 0.25rem;
+  padding: 0.1rem 0.5rem; border-radius: var(--radius-pill);
+  font-size: 0.68rem; font-weight: 700; margin-top: 0.5rem;
+}
+.kanban-card .risk-badge.high { background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger-border); }
+.kanban-card .risk-badge.medium { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-border); }
+.kanban-card .risk-badge.none { background: var(--success-bg); color: var(--success); border: 1px solid var(--success-border); }
+
+/* --- Quick-peek modal (KPI-style summary, opened from a kanban card) ---
+   Level 3 elevation per DESIGN.md: deepest ambient shadow + a gold hairline
+   accent along the top edge, reserved for modals/flyouts. */
+@keyframes modalFadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes modalPanelIn { from { opacity: 0; transform: scale(0.94) translateY(10px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+.modal-overlay {
+  position: fixed; inset: 0; z-index: 100;
+  background: rgba(27, 28, 25, 0.45);
+  backdrop-filter: blur(2px);
+  display: flex; align-items: center; justify-content: center;
+  padding: 1rem;
+  animation: modalFadeIn 0.15s ease-out both;
+}
+.modal-panel {
+  background: var(--surface);
+  border-radius: var(--radius-card);
+  border-top: 3px solid var(--gold);
+  box-shadow: var(--elevation-3);
+  width: 100%; max-width: 420px;
+  padding: 1.5rem;
+  animation: modalPanelIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.modal-panel .modal-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+.modal-panel .modal-header h2 { margin: 0; font-size: 1.15rem; color: var(--primary); display: flex; align-items: center; gap: 0.4rem; }
+.modal-panel .modal-close { background: none; border: none; cursor: pointer; color: var(--text-muted); padding: 0.2rem; }
+.modal-panel .modal-close:hover { color: var(--text); }
+.modal-row {
+  display: flex; align-items: center; justify-content: space-between;
+  background: var(--bg-soft); border-radius: var(--radius-control);
+  padding: 0.6rem 0.75rem; margin-bottom: 0.6rem; font-size: 0.85rem;
+}
+.modal-row .modal-row-label { color: var(--text-muted); }
+.modal-row .modal-row-value { font-weight: 700; color: var(--primary); }
+.modal-actions { display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 1rem; }
 
 @media (max-width: 640px) {
   .grid-2 { grid-template-columns: 1fr; }
   .topbar { flex-wrap: wrap; }
 }
+
+/* Mobile: horizontally-scrolling columns are awkward to use on a phone —
+   stack them full-width instead, each column's own cards still grouped
+   together underneath its header. Matches DESIGN.md's own mobile spec
+   ("tables convert into vertically stacked card records"). */
+@media (max-width: 768px) {
+  .kanban-board {
+    grid-auto-flow: row;
+    grid-auto-columns: unset;
+    grid-template-columns: 1fr;
+    overflow-x: visible;
+  }
+  .kanban-toolbar .search-field { max-width: none; }
+}
+
+/* --- Generic record card (simple list pages' card view — Products,
+   Customers, Warehouses, etc.) — a plain grid of cards, not a kanban
+   pipeline (those pages have no status-column concept to group by). --- */
+.record-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem; }
+.record-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 1rem;
+  box-shadow: var(--elevation-1);
+  min-width: 0;
+  transition: box-shadow 0.15s ease, transform 0.15s ease;
+}
+.record-card:hover { box-shadow: var(--elevation-2); transform: translateY(-2px); }
+.record-card .record-title { font-weight: 700; color: var(--primary); font-size: 0.95rem; overflow-wrap: break-word; }
+.record-card .record-field { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.82rem; padding: 0.3rem 0; border-bottom: 1px dashed var(--border); }
+.record-card .record-field:last-child { border-bottom: none; }
+.record-card .record-field .k { color: var(--text-muted); }
+.record-card .record-field .v { font-weight: 600; color: var(--text); text-align: right; overflow-wrap: anywhere; }

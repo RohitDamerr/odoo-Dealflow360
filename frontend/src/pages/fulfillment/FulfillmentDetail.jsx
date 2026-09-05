@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { FulfillmentApi } from "../../api/fulfillment.api";
 import { useAsync } from "../../hooks/useAsync";
 import { Loading, ErrorAlert, SuccessAlert, StatusPill } from "../../components/Ui";
@@ -40,6 +40,10 @@ export default function FulfillmentDetail() {
 
   return (
     <>
+      <Link to="/fulfillment" style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", marginBottom: "0.75rem", fontSize: "0.88rem" }}>
+        <span className="material-symbols-outlined" style={{ fontSize: 18 }}>arrow_back</span>
+        Back to Fulfillment
+      </Link>
       <div className="page-header"><h1>Fulfillment</h1></div>
 
       <ErrorAlert message={error || actionError} />

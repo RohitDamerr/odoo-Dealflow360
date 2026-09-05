@@ -2,9 +2,19 @@ import { useState } from "react";
 import { WarehousesApi } from "../../api/warehouses.api";
 import { ProductsApi } from "../../api/products.api";
 import { useAsync } from "../../hooks/useAsync";
-import { Loading, ErrorAlert, SuccessAlert, EmptyState } from "../../components/Ui";
+import { Loading, ErrorAlert, SuccessAlert, EmptyState, ExportButtons } from "../../components/Ui";
 import { useAuth } from "../../context/AuthContext";
 import { ROLES } from "../../constants/roles";
+
+const WAREHOUSE_EXPORT_COLUMNS = [
+  { header: "Name", key: "name" },
+  { header: "Shipping Cost Weight", key: "shippingCostWeight" },
+];
+const STOCK_EXPORT_COLUMNS = [
+  { header: "Product", key: "product.name" },
+  { header: "On Hand", key: "quantityOnHand" },
+  { header: "Reserved", key: "reserved" },
+];
 
 export default function WarehousesList() {
   const { user } = useAuth();
@@ -60,11 +70,14 @@ export default function WarehousesList() {
     <>
       <div className="page-header">
         <h1>Warehouses</h1>
-        {isAdmin && <button className="btn" onClick={() => setShowForm((s) => !s)}>{showForm ? "Cancel" : "New warehouse"}</button>}
+        <div className="btn-row">
+          {warehouses && <ExportButtons title="Warehouses" columns={WAREHOUSE_EXPORT_COLUMNS} rows={warehouses} filename="warehouses" />}
+          {isAdmin && <button className="btn" onClick={() => setShowForm((s) => !s)}>{showForm ? "Cancel" : "New warehouse"}</button>}
+        </div>
       </div>
 
       {showForm && (
-        <form className="card stack" onSubmit={handleCreate} style={{ maxWidth: 380 }}>
+        <form className="card stack pop-card" onSubmit={handleCreate} style={{ maxWidth: 380 }}>
           <ErrorAlert message={formError} />
           <div className="field"><label>Name</label><input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
           <div className="field"><label>Shipping cost weight</label><input type="number" min="0" step="0.1" value={form.shippingCostWeight} onChange={(e) => setForm({ ...form, shippingCostWeight: e.target.value })} /></div>
@@ -80,13 +93,18 @@ export default function WarehousesList() {
         <div className="card" key={w.id}>
           <div className="page-header" style={{ marginBottom: 0 }}>
             <div><strong>{w.name}</strong> <span className="muted">— shipping weight {w.shippingCostWeight}</span></div>
-            <button className="btn secondary small" onClick={() => setExpanded(expanded === w.id ? null : w.id)}>
-              {expanded === w.id ? "Hide stock" : "Manage stock"}
-            </button>
+            <div className="btn-row">
+              {expanded === w.id && stockPage && (
+                <ExportButtons title={`${w.name} Stock`} columns={STOCK_EXPORT_COLUMNS} rows={stockPage.data} filename={`${w.name}-stock`} />
+              )}
+              <button className="btn secondary small" onClick={() => setExpanded(expanded === w.id ? null : w.id)}>
+                {expanded === w.id ? "Hide stock" : "Manage stock"}
+              </button>
+            </div>
           </div>
 
           {expanded === w.id && (
-            <div style={{ marginTop: "1rem" }}>
+            <div className="pop-card" style={{ marginTop: "1rem" }}>
               <ErrorAlert message={stockError} />
               <SuccessAlert message={stockMsg} />
 

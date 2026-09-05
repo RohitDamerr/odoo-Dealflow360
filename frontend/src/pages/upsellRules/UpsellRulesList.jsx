@@ -2,7 +2,7 @@ import { useState } from "react";
 import { UpsellRulesApi } from "../../api/upsellRules.api";
 import { ProductsApi } from "../../api/products.api";
 import { useAsync } from "../../hooks/useAsync";
-import { Loading, ErrorAlert, EmptyState } from "../../components/Ui";
+import { Loading, ErrorAlert, EmptyState, ViewToggle, ExportButtons, RecordCard } from "../../components/Ui";
 
 const emptyForm = { sourceProductId: "", suggestedProductId: "", coPurchaseWeight: "1", promoted: false, minMarginThreshold: "0" };
 
@@ -16,6 +16,14 @@ export default function UpsellRulesList() {
   const [showForm, setShowForm] = useState(false);
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [view, setView] = useState("table");
+
+  const exportColumns = [
+    { header: "Source", key: (r) => productName(r.sourceProductId) },
+    { header: "Suggests", key: "suggestedProduct.name" },
+    { header: "Weight", key: "coPurchaseWeight" },
+    { header: "Promoted", key: (r) => (r.promoted ? "Yes" : "No") },
+  ];
 
   async function handleCreate(e) {
     e.preventDefault();
@@ -48,11 +56,15 @@ export default function UpsellRulesList() {
     <>
       <div className="page-header">
         <h1>Upsell Rules</h1>
-        <button className="btn" onClick={() => setShowForm((s) => !s)}>{showForm ? "Cancel" : "New rule"}</button>
+        <div className="btn-row">
+          <ViewToggle view={view} onChange={setView} />
+          {data && <ExportButtons title="Upsell Rules" columns={exportColumns} rows={data.data} filename="upsell-rules" />}
+          <button className="btn" onClick={() => setShowForm((s) => !s)}>{showForm ? "Cancel" : "New rule"}</button>
+        </div>
       </div>
 
       {showForm && (
-        <form className="card stack" onSubmit={handleCreate} style={{ maxWidth: 420 }}>
+        <form className="card stack pop-card" onSubmit={handleCreate} style={{ maxWidth: 420 }}>
           <ErrorAlert message={formError} />
           <div className="field">
             <label>Source product</label>
@@ -83,7 +95,7 @@ export default function UpsellRulesList() {
       <ErrorAlert message={error} />
       {data && data.data.length === 0 && <EmptyState label="No upsell rules yet." />}
 
-      {data && data.data.length > 0 && (
+      {data && data.data.length > 0 && view === "table" && (
         <table>
           <thead><tr><th>Source</th><th>Suggests</th><th>Weight</th><th>Promoted</th><th></th></tr></thead>
           <tbody>
@@ -98,6 +110,22 @@ export default function UpsellRulesList() {
             ))}
           </tbody>
         </table>
+      )}
+
+      {data && data.data.length > 0 && view === "card" && (
+        <div className="record-grid">
+          {data.data.map((rule) => (
+            <RecordCard
+              key={rule.id}
+              title={`${productName(rule.sourceProductId)} → ${rule.suggestedProduct?.name}`}
+              fields={[
+                { label: "Weight", value: rule.coPurchaseWeight },
+                { label: "Promoted", value: rule.promoted ? "Yes" : "No" },
+                { label: "", value: <button className="btn secondary small" onClick={() => handleDelete(rule.id)}>Delete</button> },
+              ]}
+            />
+          ))}
+        </div>
       )}
     </>
   );

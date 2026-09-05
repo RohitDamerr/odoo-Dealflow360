@@ -2,9 +2,17 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ApprovalsApi } from "../../api/approvals.api";
 import { useAsync } from "../../hooks/useAsync";
-import { Loading, ErrorAlert, SuccessAlert, EmptyState, StatusPill } from "../../components/Ui";
+import { Loading, ErrorAlert, SuccessAlert, EmptyState, StatusPill, ViewToggle, ExportButtons, RecordCard } from "../../components/Ui";
 import { useAuth } from "../../context/AuthContext";
 import { ROLES } from "../../constants/roles";
+
+const EXPORT_COLUMNS = [
+  { header: "Customer", key: "quotation.customerName" },
+  { header: "Level", key: "level" },
+  { header: "Risk Score", key: "quotation.blendedRiskScore" },
+  { header: "Risk Level", key: "quotation.riskLevel" },
+  { header: "Status", key: "status" },
+];
 
 // approvals:read is shared (admin/sales_manager/finance_ops all see every
 // pending request, regardless of level) but approvals:act is level-matched —
@@ -27,6 +35,7 @@ export default function ApprovalsList() {
   const [actionMsg, setActionMsg] = useState("");
   const [reasonFor, setReasonFor] = useState(null); // approval id currently prompting for a reason
   const [reason, setReason] = useState("");
+  const [view, setView] = useState("table");
 
   async function act(fn, id) {
     setActionError("");
@@ -50,7 +59,13 @@ export default function ApprovalsList() {
 
   return (
     <>
-      <div className="page-header"><h1>Approvals</h1></div>
+      <div className="page-header">
+        <h1>Approvals</h1>
+        <div className="btn-row">
+          <ViewToggle view={view} onChange={setView} />
+          {data && <ExportButtons title="Approvals" columns={EXPORT_COLUMNS} rows={data.data} filename="approvals" />}
+        </div>
+      </div>
 
       <div className="field" style={{ maxWidth: 220, marginBottom: "1rem" }}>
         <label htmlFor="status">Status</label>
@@ -69,7 +84,37 @@ export default function ApprovalsList() {
 
       {data && data.data.length === 0 && <EmptyState label="Nothing here." />}
 
-      {data && data.data.length > 0 && (
+      {data && data.data.length > 0 && view === "card" && (
+        <div className="record-grid">
+          {data.data.map((req) => (
+            <RecordCard
+              key={req.id}
+              title={req.quotation.customerName}
+              fields={[
+                { label: "Level", value: req.level },
+                { label: "Risk", value: `${req.quotation.blendedRiskScore ?? "—"} ${req.quotation.riskLevel ? `(${req.quotation.riskLevel})` : ""}` },
+                { label: "Status", value: <StatusPill status={req.status} /> },
+                {
+                  label: "",
+                  value:
+                    req.status === "pending" && canActOn(user.role, req.level) ? (
+                      <div className="btn-row">
+                        <button className="btn small" onClick={() => act(ApprovalsApi.approve, req.id)}>Approve</button>
+                        <button className="btn secondary small" onClick={() => setReasonFor(req.id)}>Reject/Return</button>
+                      </div>
+                    ) : req.status === "pending" ? (
+                      <span className="muted" style={{ fontSize: "0.82rem" }}>Waiting on {req.level}</span>
+                    ) : (
+                      <Link to={`/quotations/${req.quotationId}`}>View quotation</Link>
+                    ),
+                },
+              ]}
+            />
+          ))}
+        </div>
+      )}
+
+      {data && data.data.length > 0 && view === "table" && (
         <table>
           <thead>
             <tr><th>Customer</th><th>Level</th><th>Risk</th><th>Status</th><th></th></tr>
@@ -99,7 +144,7 @@ export default function ApprovalsList() {
       )}
 
       {reasonFor && (
-        <div className="card" style={{ marginTop: "1rem" }}>
+        <div className="card pop-card" style={{ marginTop: "1rem" }}>
           <div className="field">
             <label>Reason (required)</label>
             <textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why?" />

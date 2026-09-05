@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { PortalApi } from "../../api/portal.api";
 import { useAsync } from "../../hooks/useAsync";
 import { Loading, ErrorAlert, SuccessAlert, StatusPill } from "../../components/Ui";
@@ -74,6 +74,10 @@ export default function PortalQuotationDetail() {
 
   return (
     <>
+      <Link to="/portal/quotations" style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", marginBottom: "0.75rem", fontSize: "0.88rem" }}>
+        <span className="material-symbols-outlined" style={{ fontSize: 18 }}>arrow_back</span>
+        Back to My Quotations
+      </Link>
       <div className="page-header">
         <h1>Quotation</h1>
         <StatusPill status={quotation.status} />
@@ -126,8 +130,10 @@ export default function PortalQuotationDetail() {
         <div className="message-thread">
           {(!messages || messages.length === 0) && <p className="muted">No messages yet.</p>}
           {messages?.map((m) => (
-            <div key={m.id} className="message-bubble">
-              <div className="meta">{m.type} · {new Date(m.createdAt).toLocaleString()}</div>
+            <div key={m.id} className={`message-bubble ${m.authorRole === "customer_portal" ? "from-customer" : "from-internal"}`}>
+              <div className="meta">
+                {m.authorRole === "customer_portal" ? "You" : "Sales team"} · {m.type.replace("_", " ")} · {new Date(m.createdAt).toLocaleString()}
+              </div>
               {m.comment}
               {m.counterDiscountPercent != null && ` — countered at ${m.counterDiscountPercent}%`}
             </div>
