@@ -155,6 +155,9 @@ module.exports = {
   "audit-log:read": ["admin", "sales_manager", "finance_ops"],
 
   "portal:own": ["customer_portal"],
+
+  // Billing & Subscription Management
+  "billing:admin": ["admin"],
 };
 
 // Non-permission-map exports that a naive "every array-valued export" scan

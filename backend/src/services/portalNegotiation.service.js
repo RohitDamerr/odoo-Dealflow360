@@ -6,6 +6,7 @@ const AuditLog = require("../models/AuditLog");
 const RiskScoreService = require("./riskScore.service");
 const ApprovalRoutingService = require("./approvalRouting.service");
 const QuotationService = require("../modules/quotations/quotation.service");
+const subscriptionService = require("./subscription.service");
 const ApiError = require("../utils/ApiError");
 
 // A quotation only becomes negotiable once it's been through approval —
@@ -51,6 +52,19 @@ class PortalNegotiationService {
   // instead of sitting invisible as a `draft` (which the portal never shows
   // them — see portal.controller.js's loadOwnVisibleQuotation).
   async requestQuote(customerId, lines, comment) {
+    // Check quotation limit before creating
+    const limitCheck = await subscriptionService.canCreateQuotation(customerId);
+    if (!limitCheck.allowed) {
+      throw new ApiError(
+        403, 
+        limitCheck.reason === 'Quotation limit reached' 
+          ? `You have reached your monthly quotation limit of ${limitCheck.limit}. Please upgrade your plan to create more quotations.`
+          : `Cannot create quotation: ${limitCheck.reason}`,
+        undefined,
+        'QUOTATION_LIMIT_EXCEEDED'
+      );
+    }
+
     const salesReps = await User.list({ role: User.Role.sales_rep });
     if (salesReps.length === 0) {
       throw new ApiError(503, "No sales rep is available to handle this request right now — please try again shortly", undefined, "NO_REP_AVAILABLE");
@@ -60,6 +74,14 @@ class PortalNegotiationService {
     const linesWithDefaults = lines.map((l) => ({ ...l, discountPercent: 0, lineType: Quotation.LineType.one_time }));
     const created = await this.quotationService.create({ customerId, repId, lines: linesWithDefaults, selfService: true });
     const { quotation } = await this.quotationService.submit(created.id, { id: repId, role: "sales_rep" });
+
+    // Increment usage counter after successful creation
+    try {
+      await subscriptionService.incrementQuotationUsage(customerId);
+    } catch (err) {
+      console.error('Failed to increment quotation usage:', err);
+      // Don't fail the whole operation if usage tracking fails
+    }
 
     // Reuses the exact same negotiation thread (NegotiationMessage) the
     // portal's comment box writes to — so the assigned rep sees WHY this was

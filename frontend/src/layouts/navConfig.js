@@ -33,8 +33,10 @@ export const NAV_LINKS = [
   // users:* is deliberately outside CUSTOM_ROLE_ELIGIBLE_KEYS.
   { to: "/users", label: "Users", roles: [ROLES.admin, ROLES.sales_manager] },
   { to: "/roles", label: "Roles", roles: [ROLES.admin] },
+  { to: "/admin/billing/dashboard", label: "Billing Admin", roles: [ROLES.admin], permissionKey: "billing:admin" },
   { to: "/audit-log", label: "Audit Log", roles: [ROLES.admin, ROLES.sales_manager, ROLES.finance_ops], permissionKey: "audit-log:read" },
   { to: "/portal/products", label: "Products", roles: [ROLES.customer_portal] },
   { to: "/portal/browse-quotations", label: "Quotations", roles: [ROLES.customer_portal] },
   { to: "/portal/quotations", label: "My Quotations", roles: [ROLES.customer_portal] },
+  { to: "/portal/billing", label: "Billing", roles: [ROLES.customer_portal] },
 ];

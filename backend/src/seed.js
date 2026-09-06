@@ -77,7 +77,92 @@ async function main() {
   });
   await prisma.approvalChainRule.upsert({ where: { id: "singleton" }, update: {}, create: { id: "singleton", financeEscalationThreshold: 5 } });
 
+  // --- Subscription Plans (Customer billing) ---
+  const freePlan = await prisma.subscriptionPlan.upsert({
+    where: { name: "Free" },
+    update: {},
+    create: {
+      name: "Free",
+      type: "free",
+      monthlyPrice: 0,
+      yearlyPrice: 0,
+      quotationLimit: 3,
+      features: ["3 quotations per month", "Basic support", "Email notifications"],
+      trialDays: 0,
+      isActive: true
+    }
+  });
+
+  await prisma.subscriptionPlan.upsert({
+    where: { name: "Starter" },
+    update: {},
+    create: {
+      name: "Starter",
+      type: "starter",
+      monthlyPrice: 49,
+      yearlyPrice: 490,
+      quotationLimit: 20,
+      features: ["20 quotations per month", "Priority support", "Email & SMS notifications", "Basic analytics"],
+      trialDays: 14,
+      isActive: true
+    }
+  });
+
+  await prisma.subscriptionPlan.upsert({
+    where: { name: "Professional" },
+    update: {},
+    create: {
+      name: "Professional",
+      type: "professional",
+      monthlyPrice: 149,
+      yearlyPrice: 1490,
+      quotationLimit: null, // unlimited
+      features: ["Unlimited quotations", "24/7 premium support", "All notifications", "Advanced analytics", "Custom branding"],
+      trialDays: 14,
+      isActive: true
+    }
+  });
+
+  await prisma.subscriptionPlan.upsert({
+    where: { name: "Enterprise" },
+    update: {},
+    create: {
+      name: "Enterprise",
+      type: "enterprise",
+      monthlyPrice: 499,
+      yearlyPrice: 4990,
+      quotationLimit: null, // unlimited
+      features: ["Unlimited quotations", "Dedicated account manager", "Custom integrations", "SLA guarantees", "White-label solution", "API access"],
+      trialDays: 30,
+      isActive: true
+    }
+  });
+
+  console.log("✓ Subscription plans seeded (Free, Starter, Professional, Enterprise)");
+
   const customer = await prisma.customer.upsert({ where: { email: "acme@example.com" }, update: {}, create: { name: "Acme Corp", email: "acme@example.com", tier: "gold" } });
+
+  // Create free subscription for the seeded customer
+  const existingSubscription = await prisma.customerSubscription.findUnique({ where: { customerId: customer.id } });
+  if (!existingSubscription) {
+    const now = new Date();
+    const periodEnd = new Date(now);
+    periodEnd.setMonth(periodEnd.getMonth() + 1);
+
+    await prisma.customerSubscription.create({
+      data: {
+        customerId: customer.id,
+        planId: freePlan.id,
+        status: 'active',
+        billingCycle: 'monthly',
+        currentPeriodStart: now,
+        currentPeriodEnd: periodEnd,
+        quotationsUsedThisPeriod: 0
+      }
+    });
+
+    console.log(`✓ Free subscription created for ${customer.name}`);
+  }
 
   // customer_portal signs up exactly like every other role now (real
   // password) — see auth.service.js's signup(). Seeded directly here with

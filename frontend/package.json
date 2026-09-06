@@ -10,6 +10,10 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@ant-design/icons": "^6.3.4",
+    "@stripe/react-stripe-js": "^6.9.0",
+    "@stripe/stripe-js": "^9.15.0",
+    "antd": "^6.6.2",
     "axios": "^1.20.0",
     "exceljs": "^4.4.0",
     "jspdf": "^4.2.1",

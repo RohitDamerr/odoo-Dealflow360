@@ -41,7 +41,7 @@ async function loadOwnVisibleQuotation(id, customerId) {
 }
 
 class PortalController {
-  constructor(portalNegotiationService = new PortalNegotiationService(), pricingService = new PricingService()) {
+  constructor(portalNegotiationService = new PortalNegotiationService(), pricingService = PricingService) {
     this.portalNegotiationService = portalNegotiationService;
     this.pricingService = pricingService;
   }

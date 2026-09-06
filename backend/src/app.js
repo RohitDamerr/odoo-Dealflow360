@@ -28,6 +28,9 @@ const upsellRulesRoutes = require("./modules/upsell-rules/upsell-rules.routes");
 const dealHealthRoutes = require("./modules/deal-health/deal-health.routes");
 const dashboardRoutes = require("./modules/dashboard/dashboard.routes");
 const auditLogRoutes = require("./modules/audit-log/audit-log.routes");
+const portalBillingRoutes = require("./modules/billing/portal/portal-billing.routes");
+const adminBillingRoutes = require("./modules/billing/admin/admin-billing.routes");
+const webhookRoutes = require("./modules/billing/webhook/webhook.routes");
 
 const app = express();
 
@@ -36,6 +39,12 @@ app.use(helmet());
 app.use(cors({ origin: true }));
 app.use(compression());
 app.use(morgan(process.env.NODE_ENV === "production" ? "combined" : "dev"));
+
+// Webhook route MUST come before express.json() to allow raw body parsing
+// Stripe needs raw body for signature verification
+app.use("/api/billing/webhook", express.raw({ type: 'application/json' }), webhookRoutes);
+
+// JSON body parser for all other routes
 app.use(express.json());
 
 // Mounted before the general limiter — monitoring/uptime checks shouldn't get throttled.
@@ -60,6 +69,8 @@ app.use("/api/warehouses", warehousesRoutes);
 app.use("/api/fulfillment", fulfillmentRoutes);
 app.use("/api/customers", customersRoutes);
 app.use("/api/portal", portalRoutes);
+app.use("/api/portal/billing", portalBillingRoutes);
+app.use("/api/admin/billing", adminBillingRoutes);
 app.use("/api/upsell-rules", upsellRulesRoutes);
 app.use("/api/deal-health", dealHealthRoutes);
 app.use("/api/dashboard", dashboardRoutes);

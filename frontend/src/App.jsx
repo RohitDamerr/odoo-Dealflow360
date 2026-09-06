@@ -32,6 +32,17 @@ import PortalQuotationsList from "./pages/portal/PortalQuotationsList";
 import PortalQuotationsBoard from "./pages/portal/PortalQuotationsBoard";
 import PortalQuotationDetail from "./pages/portal/PortalQuotationDetail";
 import PortalProductsList from "./pages/portal/PortalProductsList";
+import BillingDashboard from "./pages/portal/billing/BillingDashboard";
+import PlanSelection from "./pages/portal/billing/PlanSelection";
+import InvoiceList from "./pages/portal/billing/InvoiceList";
+import PaymentMethods from "./pages/portal/billing/PaymentMethods";
+
+// Admin imports
+import AdminLayout from "./pages/admin/AdminLayout";
+import AdminBillingDashboard from "./pages/admin/BillingDashboard";
+import SubscriptionPlans from "./pages/admin/SubscriptionPlans";
+import SubscriptionList from "./pages/admin/SubscriptionList";
+import InvoiceManagement from "./pages/admin/InvoiceManagement";
 
 const ALL_INTERNAL = [ROLES.admin, ROLES.sales_rep, ROLES.sales_manager, ROLES.finance_ops];
 
@@ -124,6 +135,19 @@ export default function App() {
             <Route path="/portal/browse-quotations" element={<ProtectedRoute roles={[ROLES.customer_portal]}><PortalQuotationsBoard /></ProtectedRoute>} />
             <Route path="/portal/quotations" element={<ProtectedRoute roles={[ROLES.customer_portal]}><PortalQuotationsList /></ProtectedRoute>} />
             <Route path="/portal/quotations/:id" element={<ProtectedRoute roles={[ROLES.customer_portal]}><PortalQuotationDetail /></ProtectedRoute>} />
+            <Route path="/portal/billing" element={<ProtectedRoute roles={[ROLES.customer_portal]}><BillingDashboard /></ProtectedRoute>} />
+            <Route path="/portal/billing/plans" element={<ProtectedRoute roles={[ROLES.customer_portal]}><PlanSelection /></ProtectedRoute>} />
+            <Route path="/portal/billing/invoices" element={<ProtectedRoute roles={[ROLES.customer_portal]}><InvoiceList /></ProtectedRoute>} />
+            <Route path="/portal/billing/payment-methods" element={<ProtectedRoute roles={[ROLES.customer_portal]}><PaymentMethods /></ProtectedRoute>} />
+          </Route>
+
+          {/* Admin Routes */}
+          <Route path="/admin" element={<ProtectedRoute roles={[ROLES.admin]} requiredPermission="billing:admin"><AdminLayout /></ProtectedRoute>}>
+            <Route path="billing/dashboard" element={<AdminBillingDashboard />} />
+            <Route path="billing/plans" element={<SubscriptionPlans />} />
+            <Route path="billing/subscriptions" element={<SubscriptionList />} />
+            <Route path="billing/invoices" element={<InvoiceManagement />} />
+            <Route index element={<AdminBillingDashboard />} />
           </Route>
 
           <Route path="*" element={<Navigate to="/" replace />} />

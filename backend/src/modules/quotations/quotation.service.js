@@ -19,7 +19,7 @@ function quotationScope(user) {
 
 class QuotationService {
   constructor(
-    pricingService = new PricingService(),
+    pricingService = PricingService,
     riskScoreService = new RiskScoreService(),
     approvalRoutingService = new ApprovalRoutingService()
   ) {
@@ -34,11 +34,22 @@ class QuotationService {
     const customer = await Customer.findById(customerId);
     if (!customer) throw new ApiError(404, "Customer not found");
 
-    const pricedLines = await this.pricingService.priceLines(lines, customer.tier);
+    // Use new pricing service for comprehensive pricing calculation
+    const pricingResult = await this.pricingService.calculateQuotationPricing(customerId, lines);
 
     return prisma.$transaction(async (tx) => {
       const quotation = await Quotation.create(
-        { customerId, repId, customerName: customer.name, customerTier: customer.tier, lines: pricedLines, selfService },
+        { 
+          customerId, 
+          repId, 
+          customerName: customer.name, 
+          customerTier: customer.tier, 
+          lines: pricingResult.lines, 
+          selfService,
+          totalAmount: pricingResult.totalAmount,
+          totalDiscount: pricingResult.totalDiscount,
+          blendedRiskScore: pricingResult.blendedRiskScore
+        },
         tx
       );
       await AuditLog.write({ entityType: "Quotation", entityId: quotation.id, action: "create", actorId: repId }, tx);
@@ -97,7 +108,7 @@ class QuotationService {
     const pricedLines = await this.pricingService.priceLines(lines, quotation.customerTier);
 
     return prisma.$transaction(async (tx) => {
-      const updated = await Quotation.replaceLines(id, pricedLines, tx);
+      const updated = await Quotation.replaceLines(id, pricingResult.lines, tx);
       if (wasRenegotiation) {
         await Quotation.updateStatus(id, Quotation.Status.draft, tx);
       }

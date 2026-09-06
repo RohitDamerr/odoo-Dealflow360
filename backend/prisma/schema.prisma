@@ -143,6 +143,8 @@ model Customer {
   portalUsers      User[]
   quotations       Quotation[]
   magicLinkTokens  MagicLinkToken[]
+  subscription     CustomerSubscription?
+  paymentMethods   PaymentMethod[]
 
   // no index on tier yet — nothing queries customers by tier standalone;
   // add one the day a real query path needs it, not before (ARCHITECTURE.md §4b)
@@ -593,4 +595,210 @@ model DealHealthAlert {
   // "does this quotation already have an open alert" de-dup check
   @@index([quotationId, type])
   @@map("deal_health_alerts")
+}
+
+// ============================================================================
+// BILLING & SUBSCRIPTION MODELS (Customer-Only)
+// ============================================================================
+
+enum SubscriptionPlanType {
+  free
+  starter
+  professional
+  enterprise
+}
+
+enum BillingCycle {
+  monthly
+  yearly
+}
+
+enum SubscriptionStatus {
+  active
+  past_due
+  canceled
+  trialing
+}
+
+enum InvoiceStatus {
+  draft
+  pending
+  paid
+  failed
+  refunded
+}
+
+enum PaymentStatus {
+  pending
+  succeeded
+  failed
+  refunded
+}
+
+enum PaymentMethodType {
+  card
+}
+
+// Catalog of available subscription plans — admin-configurable but starts
+// with 4 tiers (free/starter/professional/enterprise). Customer-only, never
+// applies to internal staff roles.
+model SubscriptionPlan {
+  id                String                @id @default(cuid())
+  name              String                @unique // "Free", "Starter", "Professional", "Enterprise"
+  type              SubscriptionPlanType
+  monthlyPrice      Float                 @default(0)
+  yearlyPrice       Float                 @default(0)
+  quotationLimit    Int?                  // null = unlimited
+  features          Json                  // ["Feature 1", "Feature 2", ...]
+  trialDays         Int                   @default(0)
+  isActive          Boolean               @default(true)
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  customerSubscriptions CustomerSubscription[]
+
+  @@map("subscription_plans")
+}
+
+// One subscription per customer — enforced via unique constraint on customerId.
+// Tracks current plan, billing cycle, trial/payment state, usage limits.
+model CustomerSubscription {
+  id                    String             @id @default(cuid())
+  customerId            String             @unique // One subscription per customer
+  customer              Customer           @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  planId                String
+  plan                  SubscriptionPlan   @relation(fields: [planId], references: [id])
+  status                SubscriptionStatus @default(trialing)
+  billingCycle          BillingCycle       @default(monthly)
+  currentPeriodStart    DateTime
+  currentPeriodEnd      DateTime
+  trialEndsAt           DateTime?
+  // For scheduled downgrades — the plan to switch to when period ends
+  scheduledPlanId       String?
+  scheduledBillingCycle BillingCycle?
+  // Monthly usage counter (reset by cron at period start)
+  quotationsUsedThisPeriod Int            @default(0)
+  // External payment processor reference (Stripe subscription ID)
+  stripeSubscriptionId  String?           @unique
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  invoices       Invoice[]
+  usageLogs      UsageLog[]
+
+  @@index([planId])
+  @@map("customer_subscriptions")
+}
+
+// Per-customer billing document — generated monthly/yearly, tracks line items,
+// total, payment status. Retry logic handled via retryCount/nextRetryAt fields.
+model Invoice {
+  id               String        @id @default(cuid())
+  subscriptionId   String
+  subscription     CustomerSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  invoiceNumber    String        @unique // Human-readable: "INV-20260906-001"
+  status           InvoiceStatus @default(draft)
+  subtotal         Float
+  tax              Float         @default(0)
+  total            Float
+  currency         String        @default("USD")
+  billingPeriodStart DateTime
+  billingPeriodEnd   DateTime
+  dueDate          DateTime
+  paidAt           DateTime?
+  // Smart retry backoff (3, 5, 7 days after initial failure)
+  retryCount       Int           @default(0)
+  nextRetryAt      DateTime?
+  stripeInvoiceId  String?       @unique
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  lineItems InvoiceLineItem[]
+  payments  Payment[]
+
+  @@index([subscriptionId])
+  @@index([status, nextRetryAt]) // Cron job: find invoices to retry
+  @@map("invoices")
+}
+
+// Line item breakdown on each invoice — subscription charges, proration credits, etc.
+model InvoiceLineItem {
+  id          String   @id @default(cuid())
+  invoiceId   String
+  invoice     Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  description String
+  quantity    Int      @default(1)
+  unitPrice   Float
+  amount      Float
+  createdAt   DateTime @default(now())
+
+  @@index([invoiceId])
+  @@map("invoice_line_items")
+}
+
+// Payment attempt record — one per Stripe charge, links to invoice and method used.
+model Payment {
+  id              String        @id @default(cuid())
+  invoiceId       String
+  invoice         Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  paymentMethodId String?
+  paymentMethod   PaymentMethod? @relation(fields: [paymentMethodId], references: [id])
+  amount          Float
+  currency        String        @default("USD")
+  status          PaymentStatus @default(pending)
+  failureReason   String?
+  stripePaymentIntentId String? @unique
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([invoiceId])
+  @@index([paymentMethodId])
+  @@map("payments")
+}
+
+// Customer's stored payment methods — tokenized via Stripe, never stores raw card details.
+model PaymentMethod {
+  id               String            @id @default(cuid())
+  customerId       String
+  customer         Customer          @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  type             PaymentMethodType @default(card)
+  // Stripe payment method ID (pm_xxx)
+  stripePaymentMethodId String       @unique
+  // Display info only (last 4 digits, brand)
+  cardBrand        String?
+  cardLast4        String?
+  cardExpMonth     Int?
+  cardExpYear      Int?
+  isDefault        Boolean           @default(false)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  payments Payment[]
+
+  @@index([customerId])
+  @@map("payment_methods")
+}
+
+// Usage tracking log — records quotation creation events for billing/analytics.
+model UsageLog {
+  id               String               @id @default(cuid())
+  subscriptionId   String
+  subscription     CustomerSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  eventType        String               // "quotation_created"
+  eventData        Json                 // { quotationId, ... }
+  createdAt        DateTime             @default(now())
+
+  @@index([subscriptionId, createdAt])
+  @@map("usage_logs")
+}
+
+// Idempotency safeguard — prevents duplicate webhook processing from Stripe.
+model ProcessedWebhook {
+  id              String   @id @default(cuid())
+  stripeEventId   String   @unique
+  eventType       String
+  processedAt     DateTime @default(now())
+
+  @@index([eventType])
+  @@map("processed_webhooks")
 }
