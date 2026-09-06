@@ -21,9 +21,9 @@ class Quotation {
   // prisma.$transaction(async (tx) => ...) passes `tx` so this write commits/
   // rolls back atomically with whatever else the transaction did (e.g. the
   // paired AuditLog.write in quotation.service.js).
-  static async create({ customerId, repId, customerName, customerTier, lines }, client = prisma) {
+  static async create({ customerId, repId, customerName, customerTier, lines, selfService }, client = prisma) {
     const record = await client.quotation.create({
-      data: { customerId, repId, customerName, customerTier, lines: { create: lines } },
+      data: { customerId, repId, customerName, customerTier, lines: { create: lines }, selfService: !!selfService },
       include: LINE_INCLUDE,
     });
     return new QuotationEntity(record);
@@ -163,6 +163,26 @@ class Quotation {
       include: LINE_INCLUDE,
     });
     return new QuotationEntity(record);
+  }
+
+  // Simple load-balancing for customer self-service requests
+  // (portalNegotiation.service.js's requestQuote) — this schema has no
+  // team/manager-assignment concept to route by, so "fewest currently-open
+  // (non-terminal) quotations" is the fairest available signal. Takes a
+  // caller-supplied candidate list (the sales_rep ids) rather than querying
+  // User itself, keeping this a Quotation-only concern.
+  static async leastLoadedSalesRepId(salesRepIds) {
+    if (salesRepIds.length === 0) return null;
+    const counts = await prisma.quotation.groupBy({
+      by: ["repId"],
+      where: { repId: { in: salesRepIds }, status: { notIn: [QuotationStatus.confirmed, QuotationStatus.rejected] } },
+      _count: { _all: true },
+    });
+    const countByRep = new Map(counts.map((c) => [c.repId, c._count._all]));
+    return salesRepIds.reduce((best, id) => {
+      const count = countByRep.get(id) || 0;
+      return best === null || count < best.count ? { id, count } : best;
+    }, null).id;
   }
 }
 

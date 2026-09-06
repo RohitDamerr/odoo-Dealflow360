@@ -30,7 +30,7 @@ class QuotationService {
 
   // Quotation.create + AuditLog.write commit/rollback together — a crash
   // between the two can't leave a quotation with no audit trail.
-  async create({ customerId, repId, lines }) {
+  async create({ customerId, repId, lines, selfService }) {
     const customer = await Customer.findById(customerId);
     if (!customer) throw new ApiError(404, "Customer not found");
 
@@ -38,7 +38,7 @@ class QuotationService {
 
     return prisma.$transaction(async (tx) => {
       const quotation = await Quotation.create(
-        { customerId, repId, customerName: customer.name, customerTier: customer.tier, lines: pricedLines },
+        { customerId, repId, customerName: customer.name, customerTier: customer.tier, lines: pricedLines, selfService },
         tx
       );
       await AuditLog.write({ entityType: "Quotation", entityId: quotation.id, action: "create", actorId: repId }, tx);

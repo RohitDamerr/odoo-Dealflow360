@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { QuotationsApi } from "../../api/quotations.api";
 import { useAsync } from "../../hooks/useAsync";
 import { Loading, ErrorAlert, StatusPill } from "../../components/Ui";
@@ -10,6 +10,14 @@ export default function QuotationDetail() {
   const { id } = useParams();
   const { user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  // Approvals is the only OTHER place that links into this page — it passes
+  // state:{from:"/approvals"} (ApprovalsList.jsx) so the one "back" control
+  // here actually returns wherever the visit came from instead of always
+  // assuming Quotations (same location.state pattern Login.jsx/QuotationsList.jsx
+  // already use elsewhere in this app).
+  const backTo = location.state?.from || "/quotations";
+  const backLabel = backTo === "/approvals" ? "Back to Approvals" : "Back to Quotations";
   const { data: quotation, error, loading } = useAsync(() => QuotationsApi.getOne(id), [id]);
   const { data: messages, refetch: refetchMessages } = useAsync(() => QuotationsApi.messages(id), [id]);
   const { data: suggestions } = useAsync(() => QuotationsApi.upsellSuggestions(id), [id]);
@@ -61,9 +69,9 @@ export default function QuotationDetail() {
 
   return (
     <>
-      <Link to="/quotations" style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", marginBottom: "0.75rem", fontSize: "0.88rem" }}>
+      <Link to={backTo} style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", marginBottom: "0.75rem", fontSize: "0.88rem" }}>
         <span className="material-symbols-outlined" style={{ fontSize: 18 }}>arrow_back</span>
-        Back to Quotations
+        {backLabel}
       </Link>
       <div className="page-header">
         <h1>{quotation.customerName}</h1>

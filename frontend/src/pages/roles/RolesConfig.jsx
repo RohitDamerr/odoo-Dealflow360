@@ -46,12 +46,21 @@ export default function RolesConfig() {
     setFormError("");
     setSubmitting(true);
     try {
-      await RolesApi.create(form);
+      // Backend's `name` is a stable, enum-like internal key (styled like
+      // the 5 real Role values, e.g. "sales_rep") and rejects anything but
+      // lowercase letters/digits/underscores — normalize here instead of
+      // just hoping the admin types it that way (a plain "Auditor" is a
+      // completely natural thing to type and would otherwise 400).
+      const normalizedName = form.name.trim().toLowerCase().replace(/[^a-z0-9_]/g, "_").replace(/^[^a-z]+/, "");
+      await RolesApi.create({ ...form, name: normalizedName });
       setForm(emptyForm);
       setShowForm(false);
       refetch();
     } catch (err) {
-      setFormError(err.response?.data?.message || err.response?.data?.errors?.join(", ") || "Failed to create role");
+      // Specific per-field detail FIRST — the backend's generic top-level
+      // `message` ("Validation failed") is always present on a 400 and was
+      // masking the actually-useful `errors[]` reason.
+      setFormError(err.response?.data?.errors?.join(", ") || err.response?.data?.message || "Failed to create role");
     } finally {
       setSubmitting(false);
     }
@@ -82,7 +91,15 @@ export default function RolesConfig() {
           <div className="grid-2">
             <div className="field">
               <label>Name (internal key)</label>
-              <input required placeholder="e.g. auditor" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              <input
+                required
+                placeholder="e.g. auditor"
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+              />
+              <p className="muted" style={{ fontSize: "0.78rem", margin: "0.15rem 0 0" }}>
+                Lowercase letters, digits, underscores only — spaces/capitals are auto-converted (e.g. "Auditor" → "auditor").
+              </p>
             </div>
             <div className="field">
               <label>Label (display name)</label>

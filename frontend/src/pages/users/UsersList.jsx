@@ -66,15 +66,23 @@ function InviteQueue({ onAssigned }) {
   // Role no longer changes here directly — this sends an invitation
   // (backend's updateUser) that the target must accept themselves via their
   // own notification bell (NotificationBell.jsx) before it actually lands.
+  // `pendingRole[target.id]` is either a real role name, or "custom:<id>"
+  // (same value-encoding AllUsersTable's roleSelect() uses) — decode before sending.
   async function handleAssign(target) {
-    const role = pendingRole[target.id];
-    if (!role) return;
+    const selected = pendingRole[target.id];
+    if (!selected) return;
     setActionError("");
     setActionMsg("");
     setAssigning(target.id);
     try {
-      await UsersApi.updateUser(target.id, { role });
-      setActionMsg(`Invitation sent to ${target.name} for "${ROLE_LABELS[role]}" — waiting for them to accept.`);
+      const payload = selected.startsWith("custom:")
+        ? { role: ROLES.custom_role, customRoleId: selected.slice(7) }
+        : { role: selected };
+      const label = selected.startsWith("custom:")
+        ? rolesData?.customRoles.find((r) => r.id === selected.slice(7))?.label || "a custom role"
+        : ROLE_LABELS[selected];
+      await UsersApi.updateUser(target.id, payload);
+      setActionMsg(`Invitation sent to ${target.name} for "${label}" — waiting for them to accept.`);
       refetch();
       onAssigned?.();
     } catch (err) {
@@ -130,6 +138,13 @@ function InviteQueue({ onAssigned }) {
                         {/* Exclude whatever this row's CURRENT role already is — offering
                             "invite them to become what they already are" is a no-op. */}
                         {assignableRoles.filter((r) => r !== u.role).map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+                        {/* Custom roles were previously only assignable from the admin-only
+                            "All Users" table further down — offer them here too, same
+                            "custom:<id>" value-encoding, decoded in handleAssign. Admin only —
+                            sales_manager's backend capability is pinned to exactly "sales_rep"
+                            (assertSalesRepOnlyAllowed), so showing these to them would just be a
+                            guaranteed 403 on click. */}
+                        {user.role === ROLES.admin && rolesData?.customRoles.map((r) => <option key={r.id} value={`custom:${r.id}`}>{r.label} (custom)</option>)}
                       </select>
                     </td>
                     <td>

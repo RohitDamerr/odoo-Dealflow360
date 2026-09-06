@@ -58,7 +58,10 @@ class PortalController {
   // a change to how quotations/approvals/risk-scoring work).
   catalog = asyncHandler(async (req, res) => {
     const customer = await Customer.findById(req.customerScope);
-    const products = await Product.list({ skip: 0, take: 200 });
+    // No take/skip — the catalog is the customer's full browsable range, not
+    // a paginated screen; a hardcoded cap here silently hid every product
+    // past it once the catalog grew past that count.
+    const products = await Product.list({});
     const priceLists = await PriceList.findManyFor(products.map((p) => p.id), customer.tier, DEFAULT_CURRENCY);
     const priceListByProductId = new Map(priceLists.map((pl) => [pl.productId, pl]));
 
@@ -84,10 +87,13 @@ class PortalController {
 
   // req.customerScope comes from CustomerScopeGuard — every query here is
   // forced to that customer's own data, never client-supplied.
+  // `mine=true` narrows to self-service-only (the customer's own "My
+  // Quotations" tab) — omitted entirely, this returns every quotation of
+  // theirs, rep-created included (the "Quotations" browse board).
   listMyQuotations = asyncHandler(async (req, res) => {
     const pagination = parsePagination(req.validatedQuery);
-    const scope = { customerId: req.customerScope };
-    const { status } = req.validatedQuery;
+    const { status, mine } = req.validatedQuery;
+    const scope = { customerId: req.customerScope, ...(mine ? { selfService: true } : {}) };
 
     // An explicit `?status=draft` gets an empty result, not an error or a
     // leak — same reasoning as loadOwnVisibleQuotation below.
@@ -129,6 +135,15 @@ class PortalController {
   confirm = asyncHandler(async (req, res) => {
     const result = await this.portalNegotiationService.confirm(req.params.id, req.customerScope, req.user.id);
     res.json({ success: true, data: result });
+  });
+
+  // POST /portal/quotations — self-service: customer picks products+qty
+  // straight from the catalog above, no rep needed to create it first. See
+  // portalNegotiation.service.js's requestQuote for why this shows up
+  // approved/visible immediately instead of sitting as an invisible draft.
+  requestQuote = asyncHandler(async (req, res) => {
+    const quotation = await this.portalNegotiationService.requestQuote(req.customerScope, req.body.lines, req.body.comment);
+    res.status(201).json({ success: true, data: { quotation: toCustomerFacing(quotation) } });
   });
 }
 

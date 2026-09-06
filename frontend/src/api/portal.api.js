@@ -9,6 +9,13 @@ export const PortalApi = {
     const { data } = await api.get("/portal/quotations", { params });
     return data;
   },
+  // Self-service — picks products+qty straight from the catalog, no rep
+  // needed to create it first. Comes back already "approved" (0% discount
+  // auto-approves) so it's immediately visible in listQuotations above.
+  async requestQuote(lines, comment) {
+    const { data } = await api.post("/portal/quotations", { lines, comment: comment || undefined });
+    return data.data.quotation;
+  },
   async getQuotation(id) {
     const { data } = await api.get(`/portal/quotations/${id}`);
     return data.data.quotation;

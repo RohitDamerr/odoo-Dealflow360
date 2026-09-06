@@ -29,6 +29,7 @@ import UsersList from "./pages/users/UsersList";
 import RolesConfig from "./pages/roles/RolesConfig";
 import AuditLogList from "./pages/auditLog/AuditLogList";
 import PortalQuotationsList from "./pages/portal/PortalQuotationsList";
+import PortalQuotationsBoard from "./pages/portal/PortalQuotationsBoard";
 import PortalQuotationDetail from "./pages/portal/PortalQuotationDetail";
 import PortalProductsList from "./pages/portal/PortalProductsList";
 
@@ -110,7 +111,7 @@ export default function App() {
 
             <Route path="/customers" element={<ProtectedRoute roles={ALL_INTERNAL} requiredPermission="customers:read"><CustomersList /></ProtectedRoute>} />
 
-            <Route path="/products" element={<ProtectedRoute roles={[ROLES.admin]} requiredPermission="products:read"><ProductsList /></ProtectedRoute>} />
+            <Route path="/products" element={<ProtectedRoute roles={[ROLES.admin, ROLES.sales_rep]} requiredPermission="products:read"><ProductsList /></ProtectedRoute>} />
             <Route path="/pricelists" element={<ProtectedRoute roles={[ROLES.admin]} requiredPermission="pricelists:read"><PricelistsList /></ProtectedRoute>} />
             <Route path="/discount-tiers" element={<ProtectedRoute roles={[ROLES.admin, ROLES.sales_manager]} requiredPermission="discount-tiers:config"><DiscountTiersConfig /></ProtectedRoute>} />
             <Route path="/warehouses" element={<ProtectedRoute roles={[ROLES.admin, ROLES.sales_manager, ROLES.finance_ops]} requiredPermission="warehouses:read"><WarehousesList /></ProtectedRoute>} />
@@ -120,6 +121,7 @@ export default function App() {
             <Route path="/audit-log" element={<ProtectedRoute roles={[ROLES.admin, ROLES.sales_manager, ROLES.finance_ops]} requiredPermission="audit-log:read"><AuditLogList /></ProtectedRoute>} />
 
             <Route path="/portal/products" element={<ProtectedRoute roles={[ROLES.customer_portal]}><PortalProductsList /></ProtectedRoute>} />
+            <Route path="/portal/browse-quotations" element={<ProtectedRoute roles={[ROLES.customer_portal]}><PortalQuotationsBoard /></ProtectedRoute>} />
             <Route path="/portal/quotations" element={<ProtectedRoute roles={[ROLES.customer_portal]}><PortalQuotationsList /></ProtectedRoute>} />
             <Route path="/portal/quotations/:id" element={<ProtectedRoute roles={[ROLES.customer_portal]}><PortalQuotationDetail /></ProtectedRoute>} />
           </Route>

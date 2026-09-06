@@ -505,6 +505,7 @@ tbody tr:last-child td { border-bottom: none; }
 tbody tr:last-child td:first-child { border-bottom-left-radius: var(--radius-card); }
 tbody tr:last-child td:last-child { border-bottom-right-radius: var(--radius-card); }
 tbody tr:nth-child(even) td { background: #faf9f6; }
+.selected-row td { background: var(--gold-bg) !important; }
 /* Row hover — highlight + a small "pop" (lift + scale + its own shadow,
    raised above sibling rows so the shadow isn't clipped by them). */
 tbody tr { transition: transform 0.3s ease, box-shadow 0.3s ease; }
@@ -583,48 +584,83 @@ tbody tr:hover { transform: scale(1.008) translateY(-1px); box-shadow: var(--ele
 .message-bubble.from-internal { border-left-color: var(--primary); background: var(--primary-tint); }
 
 /* --- Kanban board (Quotations pipeline) --- */
-.kanban-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-bottom: 1rem; }
 /* Generic search box — used standalone (Users/Products/Customers/Warehouses'
-   page-level search) as well as inside .kanban-toolbar (Quotations). */
+   page-level search) as well as inside .quotations-toolbar (Quotations). */
 .search-field { position: relative; flex: 1; min-width: 200px; max-width: 320px; margin-bottom: 1rem; }
-.kanban-toolbar .search-field { margin-bottom: 0; }
+
+/* Quotations' own toolbar — search top-left, the 5-stage quick-filter strip
+   (+ the 100-wide range picker) on its own row directly below the search,
+   not beside it, per spec. */
+.quotations-toolbar { display: flex; flex-direction: column; align-items: flex-start; gap: 0.6rem; margin-bottom: 1rem; }
+.quotations-toolbar .search-field { margin-bottom: 0; max-width: 380px; width: 100%; }
+.quotations-status-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.status-nav-link {
+  background: var(--surface);
+  color: var(--brown-secondary);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 0.35rem 0.85rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+.status-nav-link:hover { border-color: var(--gold); color: var(--primary); background: var(--gold-bg); }
+.status-nav-link.active { background: var(--primary); color: #fff; border-color: var(--primary-dark); }
+.quotations-range { display: flex; align-items: center; gap: 0.4rem; margin-left: 0.5rem; }
+.quotations-range label { font-size: 0.78rem; font-weight: 600; color: var(--brown-secondary); }
+.quotations-range select { width: auto; height: 30px; padding: 0.2rem 0.5rem; font-size: 0.8rem; }
 .search-field .material-symbols-outlined {
   position: absolute; left: 0.6rem; top: 50%; transform: translateY(-50%);
   color: var(--text-muted); font-size: 18px;
 }
 .search-field input { width: 100%; padding-left: 2rem; }
 
+/* Swimlanes — one row per status (stacked vertically, per spec), each row's
+   own quotations laid out horizontally beside its label instead of the
+   older column-per-status board (label on top, cards stacked underneath).
+   Same DOM shape as before (.kanban-board > .kanban-column > header +
+   .kanban-cards) — only the flex direction/axis changed, so no JSX needed. */
 .kanban-board {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(230px, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: 1rem;
-  overflow-x: auto;
-  padding-bottom: 0.5rem;
-  align-items: start;
   width: 100%;
   max-width: 100%;
 }
 .kanban-column {
-  /* Grid items default to min-width:auto, which lets a column's own content
-     force it wider than its minmax() track — this is what was breaking the
-     layout. min-width:0 lets it actually respect the track size and scroll
-     instead of overflowing. */
-  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 1rem;
   background: var(--bg-soft);
   border-radius: var(--radius-card);
   padding: 0.75rem;
   min-height: 120px;
 }
-.kanban-column-header { display: flex; align-items: center; justify-content: space-between; padding: 0 0.25rem 0.6rem; }
+.kanban-column-header {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0.35rem;
+  flex: 0 0 160px;
+  padding: 0 0.85rem 0 0.25rem;
+  border-right: 2px solid var(--border);
+}
 .kanban-column-header .title { display: flex; align-items: center; gap: 0.4rem; font-weight: 700; color: var(--primary); font-size: 0.88rem; }
-.kanban-column-header .dot { width: 8px; height: 8px; border-radius: 50%; }
+.kanban-column-header .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
 .kanban-column-header .count {
   background: var(--surface); color: var(--text-muted); font-size: 0.7rem; font-weight: 700;
   padding: 0.05rem 0.5rem; border-radius: var(--radius-pill); border: 1px solid var(--border);
 }
-.kanban-cards { display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; }
+/* Cards now scroll HORIZONTALLY within their own row instead of stacking
+   vertically inside a column — each card needs its own fixed width since it
+   can no longer just inherit a column track's width. */
+.kanban-cards { display: flex; flex-direction: row; gap: 0.6rem; overflow-x: auto; padding-bottom: 0.25rem; flex: 1; min-width: 0; }
 .kanban-card {
+  min-width: 230px;
+  max-width: 230px;
+  flex-shrink: 0;
   background: rgba(255, 255, 255, 0.72);
   backdrop-filter: blur(8px) saturate(1.1);
   -webkit-backdrop-filter: blur(8px) saturate(1.1);
@@ -726,13 +762,13 @@ tbody tr:hover { transform: scale(1.008) translateY(-1px); box-shadow: var(--ele
    together underneath its header. Matches DESIGN.md's own mobile spec
    ("tables convert into vertically stacked card records"). */
 @media (max-width: 768px) {
-  .kanban-board {
-    grid-auto-flow: row;
-    grid-auto-columns: unset;
-    grid-template-columns: 1fr;
-    overflow-x: visible;
-  }
-  .kanban-toolbar .search-field { max-width: none; }
+  /* Rows already stack vertically by default now (.kanban-board is a column
+     flex) — on a narrow phone width, put each row's label ABOVE its cards
+     instead of beside them, since a 160px fixed label column eats too much
+     of the available width otherwise. */
+  .kanban-column { flex-direction: column; align-items: stretch; }
+  .kanban-column-header { flex: none; border-right: none; border-bottom: 2px solid var(--border); padding: 0 0 0.5rem; margin-bottom: 0.5rem; }
+  .quotations-toolbar .search-field { max-width: none; }
 }
 
 /* --- Generic record card (simple list pages' card view — Products,

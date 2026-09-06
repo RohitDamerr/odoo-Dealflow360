@@ -331,6 +331,11 @@ model Quotation {
   repId     String
   rep       User            @relation(fields: [repId], references: [id])
   status    QuotationStatus @default(draft)
+  // True only for portalNegotiation.service.js's requestQuote() path — the
+  // customer picked products themselves and submitted directly, no rep
+  // built this one first. Powers the portal's "My Quotations" (self-service
+  // only) vs. "Quotations" (everything of theirs, rep-created included) split.
+  selfService Boolean @default(false)
 
   // Display-only denormalized copy for list/kanban screens — never read by
   // business logic (risk scoring always re-fetches live Customer.tier).

@@ -25,7 +25,14 @@ export const INTERNAL_ROLES = [ROLES.admin, ROLES.sales_rep, ROLES.sales_manager
 // historically, its own request-link flow still exists alongside it).
 // Deliberately excludes `pending` — nobody ever selects it, it's just what a
 // fresh signup lands as until someone assigns a real one.
-export const ALL_ROLES = [...INTERNAL_ROLES, ROLES.customer_portal];
+// custom_role included too — this picker is only ever a client-side sanity
+// check compared against the account's real DB role AFTER password verify
+// (auth.service.js's login), and every custom-role account shares the same
+// literal "custom_role" enum value regardless of which specific CustomRole
+// they're linked to, so one generic option here is enough (no need to fetch
+// the actual CustomRole list — that endpoint is admin-only anyway, and this
+// page is reached before login).
+export const ALL_ROLES = [...INTERNAL_ROLES, ROLES.customer_portal, ROLES.custom_role];
 
 // Mirrors backend config/permissions.js's ROLE_ASSIGNMENT_MATRIX — which
 // target roles a given assigner's role can hand to a pending account

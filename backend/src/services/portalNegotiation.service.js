@@ -1,9 +1,11 @@
 const prisma = require("../config/prisma");
 const Quotation = require("../models/Quotation");
 const NegotiationMessage = require("../models/NegotiationMessage");
+const User = require("../models/User");
 const AuditLog = require("../models/AuditLog");
 const RiskScoreService = require("./riskScore.service");
 const ApprovalRoutingService = require("./approvalRouting.service");
+const QuotationService = require("../modules/quotations/quotation.service");
 const ApiError = require("../utils/ApiError");
 
 // A quotation only becomes negotiable once it's been through approval —
@@ -28,9 +30,45 @@ function linesMatch(a, b) {
 // approval-routing logic quotation.service.js's submit() uses — negotiation
 // re-entering approval isn't a special case, it's the same rule applied again.
 class PortalNegotiationService {
-  constructor(riskScoreService = new RiskScoreService(), approvalRoutingService = new ApprovalRoutingService()) {
+  constructor(
+    riskScoreService = new RiskScoreService(),
+    approvalRoutingService = new ApprovalRoutingService(),
+    quotationService = new QuotationService()
+  ) {
     this.riskScoreService = riskScoreService;
     this.approvalRoutingService = approvalRoutingService;
+    this.quotationService = quotationService;
+  }
+
+  // Customer self-service "request a quote" — picks products+qty straight
+  // from their own tier-priced catalog (portal.controller.js's catalog), no
+  // discount input (that comes later, via counterDiscount on the resulting
+  // quotation — the existing negotiation flow, not duplicated here). Reuses
+  // QuotationService.create+submit UNCHANGED (same engine a rep's own
+  // POST /quotations + submit uses) — every line's discountPercent is 0, so
+  // the blended risk score is always 0 and it auto-approves instantly,
+  // making it show up in the customer's own "My Quotations" right away
+  // instead of sitting invisible as a `draft` (which the portal never shows
+  // them — see portal.controller.js's loadOwnVisibleQuotation).
+  async requestQuote(customerId, lines, comment) {
+    const salesReps = await User.list({ role: User.Role.sales_rep });
+    if (salesReps.length === 0) {
+      throw new ApiError(503, "No sales rep is available to handle this request right now — please try again shortly", undefined, "NO_REP_AVAILABLE");
+    }
+    const repId = await Quotation.leastLoadedSalesRepId(salesReps.map((r) => r.id));
+
+    const linesWithDefaults = lines.map((l) => ({ ...l, discountPercent: 0, lineType: Quotation.LineType.one_time }));
+    const created = await this.quotationService.create({ customerId, repId, lines: linesWithDefaults, selfService: true });
+    const { quotation } = await this.quotationService.submit(created.id, { id: repId, role: "sales_rep" });
+
+    // Reuses the exact same negotiation thread (NegotiationMessage) the
+    // portal's comment box writes to — so the assigned rep sees WHY this was
+    // requested the moment they open it, not a second/parallel notes field.
+    if (comment && comment.trim()) {
+      await NegotiationMessage.create({ quotationId: quotation.id, type: NegotiationMessage.Type.comment, comment, authorRole: "customer_portal" });
+    }
+
+    return quotation;
   }
 
   async _loadOwnNegotiableQuotation(quotationId, customerId) {

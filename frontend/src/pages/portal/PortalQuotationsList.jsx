@@ -1,8 +1,8 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { PortalApi } from "../../api/portal.api";
 import { useAsync } from "../../hooks/useAsync";
-import { Loading, ErrorAlert, EmptyState, StatusPill, ExportButtons } from "../../components/Ui";
+import { Loading, ErrorAlert, SuccessAlert, EmptyState, StatusPill, ExportButtons } from "../../components/Ui";
 
 const STATUSES = ["draft", "pending_approval", "approved", "rejected", "sent", "negotiation", "confirmed"];
 const EXPORT_COLUMNS = [
@@ -11,8 +11,18 @@ const EXPORT_COLUMNS = [
 ];
 
 export default function PortalQuotationsList() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  // Same one-time flash-message pattern QuotationsList.jsx uses after a
+  // submit — PortalProductsList.jsx navigates here with one after a
+  // successful self-service request.
+  const [flashMessage] = useState(location.state?.flashMessage || "");
+  useEffect(() => {
+    if (location.state?.flashMessage) navigate(location.pathname, { replace: true, state: {} });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [status, setStatus] = useState("");
-  const { data, loading, error } = useAsync(() => PortalApi.listQuotations(status ? { status } : {}), [status]);
+  const { data, loading, error } = useAsync(() => PortalApi.listQuotations({ mine: true, ...(status ? { status } : {}) }), [status]);
 
   return (
     <>
@@ -20,6 +30,8 @@ export default function PortalQuotationsList() {
         <h1>My Quotations</h1>
         {data && <ExportButtons title="My Quotations" columns={EXPORT_COLUMNS} rows={data.data} filename="my-quotations" />}
       </div>
+
+      <SuccessAlert message={flashMessage} />
 
       <div className="field" style={{ maxWidth: 220, marginBottom: "1rem" }}>
         <label htmlFor="status">Filter by status</label>
@@ -38,8 +50,8 @@ export default function PortalQuotationsList() {
           <thead><tr><th>Status</th><th>Created</th></tr></thead>
           <tbody>
             {data.data.map((q) => (
-              <tr key={q.id}>
-                <td><Link to={`/portal/quotations/${q.id}`}><StatusPill status={q.status} /></Link></td>
+              <tr key={q.id} onClick={() => navigate(`/portal/quotations/${q.id}`)} style={{ cursor: "pointer" }}>
+                <td><StatusPill status={q.status} /></td>
                 <td>{new Date(q.createdAt).toLocaleDateString()}</td>
               </tr>
             ))}

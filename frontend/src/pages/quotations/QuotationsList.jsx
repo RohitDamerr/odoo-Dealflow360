@@ -25,6 +25,19 @@ function riskClass(riskLevel) {
   return "none";
 }
 
+// Quick-filter strip — a DIFFERENT list than COLUMNS above (which is every
+// status, for the kanban board's own column headers): this is deliberately
+// just the 5 stages someone actually chases day-to-day (rejected/confirmed
+// are terminal, nobody needs a shortcut back to them), plus "All" to clear it.
+const STATUS_FILTERS = [
+  { status: "", label: "All" },
+  { status: "draft", label: "Draft" },
+  { status: "pending_approval", label: "Pending Approval" },
+  { status: "approved", label: "Approved" },
+  { status: "negotiation", label: "Negotiation" },
+  { status: "sent", label: "Sent" },
+];
+
 export default function QuotationsList() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -39,20 +52,37 @@ export default function QuotationsList() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
   const [tableView, setTableView] = useState(false);
   const [peeking, setPeeking] = useState(null); // the quotation currently shown in the quick-peek modal
-  // Fetched once, unfiltered — the board shows every stage at a glance, so a
-  // status dropdown (which would only show one column at a time) doesn't fit
-  // this view the way it did the old flat table.
-  const { data, loading, error } = useAsync(() => QuotationsApi.list({ limit: 100 }), []);
+  // `page` is a 100-wide RANGE selector, not conventional "go to next page"
+  // pagination — the range control below lets you jump straight to
+  // "101-200" etc. (backend clamps limit to 100/page regardless, see
+  // utils/pagination.js's MAX_PAGE_SIZE, so 100 is the natural step size).
+  const [page, setPage] = useState(1);
+  const { data, loading, error } = useAsync(() => QuotationsApi.list({ limit: 100, page }), [page]);
 
   const canCreate = user.role === ROLES.admin || user.role === ROLES.sales_rep;
 
+  // Every 100-wide range that actually has results, from the backend's own
+  // pagination meta (totalCount/totalPages) — never hand-waved, always
+  // reflects exactly how many quotations really exist right now.
+  const rangeOptions = useMemo(() => {
+    const totalPages = data?.meta?.totalPages || 1;
+    const totalCount = data?.meta?.totalCount || 0;
+    return Array.from({ length: totalPages }, (_, i) => ({
+      page: i + 1,
+      label: `${i * 100 + 1}–${Math.min((i + 1) * 100, totalCount)}`,
+    }));
+  }, [data]);
+
   // Matches on customer name, customer ID, OR the quotation's own ID — a rep
   // who only has a quotation number (e.g. from a customer call) doesn't have
-  // to know the customer's name to find it.
+  // to know the customer's name to find it. Status filter (the quick-filter
+  // strip below) stacks on top of the text search, not instead of it.
   const filtered = useMemo(() => {
-    const rows = data?.data || [];
+    let rows = data?.data || [];
+    if (statusFilter) rows = rows.filter((r) => r.status === statusFilter);
     if (!search.trim()) return rows;
     const q = search.toLowerCase();
     return rows.filter(
@@ -61,7 +91,7 @@ export default function QuotationsList() {
         r.id?.toLowerCase().includes(q) ||
         r.customerId?.toLowerCase().includes(q)
     );
-  }, [data, search]);
+  }, [data, search, statusFilter]);
 
   const byStatus = useMemo(() => {
     const grouped = {};
@@ -85,8 +115,28 @@ export default function QuotationsList() {
         </div>
       </div>
 
-      <div className="kanban-toolbar">
+      <div className="quotations-toolbar">
         <SearchField placeholder="Search by customer name, customer ID, or quotation ID…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <div className="quotations-status-nav">
+          {STATUS_FILTERS.map((s) => (
+            <button
+              key={s.status || "all"}
+              type="button"
+              className={`status-nav-link${statusFilter === s.status ? " active" : ""}`}
+              onClick={() => setStatusFilter(s.status)}
+            >
+              {s.label}
+            </button>
+          ))}
+          {rangeOptions.length > 1 && (
+            <div className="quotations-range">
+              <label htmlFor="quotations-range-select">Showing</label>
+              <select id="quotations-range-select" value={page} onChange={(e) => setPage(Number(e.target.value))}>
+                {rangeOptions.map((r) => <option key={r.page} value={r.page}>{r.label}</option>)}
+              </select>
+            </div>
+          )}
+        </div>
       </div>
 
       <SuccessAlert message={flashMessage} />
@@ -137,8 +187,10 @@ export default function QuotationsList() {
         </div>
       )}
 
-      {/* Table format — full list, click a row to go straight to the editor
-          (no quick-peek step; this view is for scanning everything at once). */}
+      {/* Table format — full list; click a row for the same quick-peek modal
+          the kanban cards use, then "Open full details" from there if you
+          need the actual editor (consistent with kanban view instead of
+          skipping straight past it). */}
       {data && filtered.length > 0 && tableView && (
         <table>
           <thead>
@@ -148,7 +200,7 @@ export default function QuotationsList() {
           </thead>
           <tbody>
             {filtered.map((q) => (
-              <tr key={q.id} onClick={() => navigate(`/quotations/${q.id}`)} style={{ cursor: "pointer" }}>
+              <tr key={q.id} onClick={() => setPeeking(q)} style={{ cursor: "pointer" }}>
                 <td className="code-num" style={{ fontSize: "0.78rem" }}>{q.id}</td>
                 <td>{q.customerName}</td>
                 <td className="code-num muted" style={{ fontSize: "0.78rem" }}>{q.customerId}</td>

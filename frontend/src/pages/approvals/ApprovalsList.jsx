@@ -105,7 +105,7 @@ export default function ApprovalsList() {
                     ) : req.status === "pending" ? (
                       <span className="muted" style={{ fontSize: "0.82rem" }}>Waiting on {req.level}</span>
                     ) : (
-                      <Link to={`/quotations/${req.quotationId}`}>View quotation</Link>
+                      <Link to={`/quotations/${req.quotationId}`} state={{ from: "/approvals" }}>View quotation</Link>
                     ),
                 },
               ]}
@@ -122,7 +122,7 @@ export default function ApprovalsList() {
           <tbody>
             {data.data.map((req) => (
               <tr key={req.id}>
-                <td><Link to={`/quotations/${req.quotationId}`}>{req.quotation.customerName}</Link></td>
+                <td><Link to={`/quotations/${req.quotationId}`} state={{ from: "/approvals" }}>{req.quotation.customerName}</Link></td>
                 <td>{req.level}</td>
                 <td>{req.quotation.blendedRiskScore ?? "—"} {req.quotation.riskLevel ? `(${req.quotation.riskLevel})` : ""}</td>
                 <td><StatusPill status={req.status} /></td>

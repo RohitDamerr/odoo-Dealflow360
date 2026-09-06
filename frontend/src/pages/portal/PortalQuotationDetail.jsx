@@ -14,6 +14,7 @@ export default function PortalQuotationDetail() {
   const [comment, setComment] = useState("");
   const [counterLineId, setCounterLineId] = useState("");
   const [counterPercent, setCounterPercent] = useState("");
+  const [counterReason, setCounterReason] = useState("");
   const [actionError, setActionError] = useState("");
   const [actionMsg, setActionMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -41,9 +42,14 @@ export default function PortalQuotationDetail() {
     setBusy(true);
     setActionError("");
     try {
-      await PortalApi.counterDiscount(id, { quotationLineId: counterLineId, discountPercent: Number(counterPercent) });
+      await PortalApi.counterDiscount(id, {
+        quotationLineId: counterLineId,
+        discountPercent: Number(counterPercent),
+        comment: counterReason.trim() || undefined,
+      });
       setCounterLineId("");
       setCounterPercent("");
+      setCounterReason("");
       refetch();
       refetchMessages();
     } catch (err) {
@@ -108,19 +114,37 @@ export default function PortalQuotationDetail() {
       {negotiable && (
         <div className="card">
           <h2 style={{ marginTop: 0, fontSize: "1rem" }}>Counter a discount</h2>
-          <form className="grid-2" style={{ gridTemplateColumns: "2fr 1fr auto", alignItems: "end" }} onSubmit={handleCounter}>
-            <div className="field">
-              <label>Line</label>
-              <select required value={counterLineId} onChange={(e) => setCounterLineId(e.target.value)}>
-                <option value="">Select a line…</option>
-                {quotation.lines.map((line) => <option key={line.id} value={line.id}>{line.product?.name}</option>)}
-              </select>
+          <form className="stack" onSubmit={handleCounter}>
+            <div className="grid-2" style={{ gridTemplateColumns: "2fr 1fr", alignItems: "end" }}>
+              <div className="field">
+                <label>Line</label>
+                <select required value={counterLineId} onChange={(e) => setCounterLineId(e.target.value)}>
+                  <option value="">Select a line…</option>
+                  {quotation.lines.map((line) => <option key={line.id} value={line.id}>{line.product?.name}</option>)}
+                </select>
+              </div>
+              <div className="field">
+                <label>Requested discount %</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  required
+                  placeholder="e.g. 10 for 10% off"
+                  value={counterPercent}
+                  onChange={(e) => setCounterPercent(e.target.value)}
+                />
+              </div>
             </div>
             <div className="field">
-              <label>Requested discount %</label>
-              <input type="number" min="0" max="100" required value={counterPercent} onChange={(e) => setCounterPercent(e.target.value)} />
+              <label>Why? (optional)</label>
+              <textarea
+                placeholder="e.g. a competitor quoted us lower, we're ordering in bulk, budget constraints this quarter…"
+                value={counterReason}
+                onChange={(e) => setCounterReason(e.target.value)}
+              />
             </div>
-            <button className="btn secondary small" type="submit" disabled={busy}>Send counter-offer</button>
+            <button className="btn secondary small" type="submit" disabled={busy} style={{ alignSelf: "flex-start" }}>Send counter-offer</button>
           </form>
         </div>
       )}

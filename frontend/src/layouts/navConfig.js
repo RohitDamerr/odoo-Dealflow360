@@ -21,7 +21,7 @@ export const NAV_LINKS = [
   { to: "/fulfillment", label: "Fulfillment", roles: ALL_INTERNAL, permissionKey: "fulfillment:read" },
   { to: "/deal-health", label: "Deal Health", roles: [ROLES.admin, ROLES.sales_manager, ROLES.finance_ops], permissionKey: "deal-health:read" },
   { to: "/customers", label: "Customers", roles: ALL_INTERNAL, permissionKey: "customers:read" },
-  { to: "/products", label: "Products", roles: [ROLES.admin], permissionKey: "products:read" },
+  { to: "/products", label: "Products", roles: [ROLES.admin, ROLES.sales_rep], permissionKey: "products:read" },
   { to: "/pricelists", label: "Price Lists", roles: [ROLES.admin], permissionKey: "pricelists:read" },
   { to: "/discount-tiers", label: "Discount Tiers", roles: [ROLES.admin, ROLES.sales_manager], permissionKey: "discount-tiers:config" },
   { to: "/warehouses", label: "Warehouses", roles: [ROLES.admin, ROLES.sales_manager, ROLES.finance_ops], permissionKey: "warehouses:read" },
@@ -35,5 +35,6 @@ export const NAV_LINKS = [
   { to: "/roles", label: "Roles", roles: [ROLES.admin] },
   { to: "/audit-log", label: "Audit Log", roles: [ROLES.admin, ROLES.sales_manager, ROLES.finance_ops], permissionKey: "audit-log:read" },
   { to: "/portal/products", label: "Products", roles: [ROLES.customer_portal] },
+  { to: "/portal/browse-quotations", label: "Quotations", roles: [ROLES.customer_portal] },
   { to: "/portal/quotations", label: "My Quotations", roles: [ROLES.customer_portal] },
 ];
